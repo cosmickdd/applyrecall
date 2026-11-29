@@ -96,7 +96,7 @@ export default function RemindersPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-ink-primary">Reminders</h1>
             <p className="text-sm text-ink-secondary mt-1">
-              Follow-ups from your Autopilot plan, plus anything you scheduled by hand.
+              Scheduled follow-ups and custom reminders in one place.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -164,7 +164,7 @@ export default function RemindersPage() {
             <CheckCircle className="w-8 h-8 text-emerald-600 mx-auto" />
             <p className="text-sm font-semibold text-ink-primary">Nothing needs your attention right now.</p>
             <p className="text-xs text-ink-muted max-w-sm mx-auto">
-                                Mark an application as applied and the Autopilot schedules three follow-ups here automatically — check
+                                Mark an application as applied and ApplyRecall schedules three follow-ups here automatically — check
                   the Upcoming tab to see what is already queued.
             </p>
           </div>
@@ -184,7 +184,7 @@ export default function RemindersPage() {
                     </span>
                     {rem.outreach_id && (
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-brand-subtle text-ink-muted">
-                        Autopilot
+                        Auto
                       </span>
                     )}
                   </div>

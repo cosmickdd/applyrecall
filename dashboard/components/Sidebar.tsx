@@ -2,31 +2,33 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { 
-  LayoutDashboard, 
-  Briefcase, 
-  BookOpen, 
-  User, 
-  Bell, 
-  Settings, 
-  Send, 
+import {
+  LayoutDashboard,
+  Briefcase,
+  BookOpen,
+  User,
+  Bell,
+  Settings,
+  Send,
   Puzzle,
-  ChevronRight,
   LogOut,
-  Sparkles
+  Sparkles,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, COUNTS_CHANGED_EVENT } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
-const navItems = [
+const mainNavItems = [
   { name: 'Overview', href: '/overview', icon: LayoutDashboard },
   { name: 'Applications', href: '/applications', icon: Briefcase },
   { name: 'Answer Library', href: '/answers', icon: BookOpen },
-  { name: 'Chrome Extension', href: '/extension', icon: Puzzle },
-  { name: 'My Profile', href: '/profile', icon: User },
   { name: 'Outreach', href: '/outreach', icon: Sparkles },
   { name: 'Reminders', href: '/reminders', icon: Bell },
+];
+
+const accountNavItems = [
+  { name: 'Chrome Extension', href: '/extension', icon: Puzzle },
+  { name: 'My Profile', href: '/profile', icon: User },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
@@ -46,121 +48,158 @@ export default function Sidebar() {
     };
   }, [pathname]);
 
-  const displayName = profile?.full_name || user?.user_metadata?.full_name || (user?.email ? user.email.split('@')[0] : 'Alex Morgan');
-  const displayEmail = profile?.email || user?.email || 'alex.morgan@stanford.edu';
-  const initials = displayName
-    .split(' ')
-    .map((n: string) => n[0])
-    .join('')
-    .substring(0, 2)
-    .toUpperCase() || 'AM';
+  const displayName =
+    profile?.full_name ||
+    user?.user_metadata?.full_name ||
+    (user?.email ? user.email.split('@')[0] : 'Your Account');
+  const displayEmail = profile?.email || user?.email || '';
+  const initials =
+    displayName
+      .split(' ')
+      .map((n: string) => n[0])
+      .join('')
+      .substring(0, 2)
+      .toUpperCase() || 'AR';
+
+  const renderGroup = (label: string, items: typeof mainNavItems) => (
+    <div className="space-y-1">
+      <p className="px-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+        {label}
+      </p>
+      {items.map((item) => {
+        const Icon = item.icon;
+        const isActive = pathname === item.href;
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={`relative flex items-center justify-between px-4 py-2.5 rounded-full text-[13.5px] transition-all ${
+              isActive
+                ? 'bg-brand-light text-brand-blue font-semibold'
+                : 'text-ink-secondary font-medium hover:bg-brand-soft hover:text-ink-primary'
+            }`}
+          >
+            {isActive && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r-full bg-brand-blue"
+              />
+            )}
+            <div className="flex items-center gap-3">
+              <Icon
+                className={`w-[18px] h-[18px] ${
+                  isActive ? 'text-brand-blue' : 'text-ink-muted'
+                }`}
+                strokeWidth={1.9}
+              />
+              <span>{item.name}</span>
+            </div>
+            {item.name === 'Outreach' && summary?.follow_ups_due > 0 && (
+              <span className="bg-brand-blue text-white text-[10.5px] font-bold px-2 py-0.5 rounded-full">
+                {summary.follow_ups_due}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </div>
+  );
 
   return (
-    <aside className="w-[236px] bg-brand-surface border-r border-edge-default flex flex-col justify-between h-screen sticky top-0 select-none z-30">
-      <div>
+    <aside className="hidden lg:flex w-[248px] flex-shrink-0 flex-col justify-between bg-brand-surface rounded-[24px] shadow-subtle border border-edge-default/70 m-3.5 mr-0 h-[calc(100vh-28px)] sticky top-3.5 select-none z-30 overflow-hidden">
+      <div className="overflow-y-auto pt-5 px-3 space-y-6">
         {/* Brand Header */}
-        <div className="h-16 px-5 flex items-center border-b border-edge-default gap-3">
-          <div className="w-8 h-8 rounded-btn bg-brand-blue flex items-center justify-center text-white shadow-subtle">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        <Link href="/overview" className="px-3 flex items-center gap-3 group">
+          <div className="w-9 h-9 rounded-xl bg-brand-blue flex items-center justify-center text-white shadow-subtle group-hover:bg-brand-deep transition-colors">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="currentColor" />
             </svg>
           </div>
           <div>
-            <span className="font-bold text-[15px] tracking-tight text-ink-primary block leading-none">
+            <span className="font-bold text-[16px] tracking-tight text-ink-primary block leading-none">
               ApplyRecall
             </span>
             <span className="text-[11px] text-ink-muted font-medium mt-1 block">
-              Application Memory
+              Job Search Workspace
             </span>
           </div>
-        </div>
+        </Link>
 
         {/* Navigation */}
-        <nav className="p-3 space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center justify-between px-3 py-2 rounded-btn text-[13px] font-medium transition-colors ${
-                  isActive
-                    ? 'bg-brand-light text-brand-blue font-semibold'
-                    : 'text-ink-secondary hover:bg-brand-subtle hover:text-ink-primary'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-brand-blue' : 'text-ink-muted'}`} strokeWidth={2} />
-                  <span>{item.name}</span>
-                </div>
-                {item.name === 'Outreach' && summary?.follow_ups_due > 0 && (
-                  <span className="bg-brand-blue text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                    {summary.follow_ups_due}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
+        <nav className="space-y-5">
+          {renderGroup('Job Search', mainNavItems)}
+          {renderGroup('Tools & Account', accountNavItems)}
         </nav>
       </div>
 
       {/* Bottom Tool Connections & User Info */}
-      <div className="p-3 border-t border-edge-default space-y-3">
-        {/* Connected Tools Status */}
-        <Link 
+      <div className="p-3.5 border-t border-edge-default/80 space-y-3 bg-brand-surface">
+        <Link
           href="/settings"
-          className="block bg-brand-soft hover:bg-brand-subtle border border-edge-default rounded-card p-2.5 space-y-2 transition-colors cursor-pointer group"
-          title="Click to manage and pair connections in Settings"
+          className="block bg-brand-soft hover:bg-brand-subtle border border-edge-default/80 rounded-[16px] p-3 space-y-2 transition-colors cursor-pointer group"
+          title="Manage Extension and Telegram connections"
         >
-          <div className="flex items-center justify-between text-[11px]">
-            <div className="flex items-center gap-1.5 text-ink-secondary group-hover:text-ink-primary font-medium">
+          <div className="flex items-center justify-between text-[11.5px]">
+            <div className="flex items-center gap-2 text-ink-secondary group-hover:text-ink-primary font-medium">
               <Puzzle className="w-3.5 h-3.5 text-ink-muted group-hover:text-brand-blue" strokeWidth={2} />
-              <span>Extension</span>
+              <span>Browser Extension</span>
             </div>
-            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-              summary?.extension_connected 
-                ? 'bg-emerald-100 text-status-success' 
-                : 'bg-edge-default text-ink-muted'
-            }`}>
-              {summary?.extension_connected ? 'Active' : 'Unlinked'}
+            <span
+              className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
+                summary?.extension_connected
+                  ? 'bg-emerald-100 text-status-success'
+                  : 'bg-white text-ink-muted border border-edge-default'
+              }`}
+            >
+              {summary?.extension_connected ? 'Connected' : 'Not linked'}
             </span>
           </div>
 
-          <div className="flex items-center justify-between text-[11px]">
-            <div className="flex items-center gap-1.5 text-ink-secondary group-hover:text-ink-primary font-medium">
-              <Send className="w-3.5 h-3.5 text-ink-muted group-hover:text-sky-600" strokeWidth={2} />
-              <span>Telegram Bot</span>
+          <div className="flex items-center justify-between text-[11.5px]">
+            <div className="flex items-center gap-2 text-ink-secondary group-hover:text-ink-primary font-medium">
+              <Send className="w-3.5 h-3.5 text-ink-muted group-hover:text-brand-blue" strokeWidth={2} />
+              <span>Telegram Alerts</span>
             </div>
-            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-              summary?.telegram_connected 
-                ? 'bg-emerald-100 text-status-success' 
-                : 'bg-edge-default text-ink-muted'
-            }`}>
-              {summary?.telegram_connected ? 'Active' : 'Unlinked'}
+            <span
+              className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
+                summary?.telegram_connected
+                  ? 'bg-emerald-100 text-status-success'
+                  : 'bg-white text-ink-muted border border-edge-default'
+              }`}
+            >
+              {summary?.telegram_connected ? 'Connected' : 'Not linked'}
             </span>
           </div>
         </Link>
 
         {/* User Card */}
-        <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-btn hover:bg-brand-subtle transition-colors">
-          <Link href="/profile" className="flex items-center gap-3 overflow-hidden flex-1 cursor-pointer">
-            <div className="w-8 h-8 rounded-full bg-brand-blue/10 text-brand-blue font-bold text-xs flex items-center justify-center border border-edge-default flex-shrink-0">
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-full hover:bg-brand-soft transition-colors">
+          <Link href="/profile" className="flex items-center gap-2.5 overflow-hidden flex-1 cursor-pointer">
+            <div className="w-9 h-9 rounded-full bg-brand-light text-brand-blue font-bold text-xs flex items-center justify-center flex-shrink-0">
               {initials}
             </div>
             <div className="overflow-hidden flex-1">
               <span className="text-[13px] font-semibold text-ink-primary block truncate leading-tight">
                 {displayName}
               </span>
-              <span className="text-[11px] text-ink-muted block truncate">
-                {displayEmail}
-              </span>
+              {displayEmail ? (
+                <span className="text-[11px] text-ink-muted block truncate">{displayEmail}</span>
+              ) : null}
             </div>
           </Link>
           <button
             onClick={() => signOut()}
             title="Sign out"
-            className="p-1.5 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-btn transition-colors flex-shrink-0"
+            className="p-2 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors flex-shrink-0"
           >
             <LogOut className="w-4 h-4" />
           </button>

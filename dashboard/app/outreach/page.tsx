@@ -398,7 +398,7 @@ export default function OutreachPage() {
       <main className="flex-1 p-8 max-w-[1304px] w-full mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-ink-primary">Follow-up Autopilot</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-ink-primary">Follow-up Emails</h1>
             <p className="text-sm text-ink-secondary mt-1 max-w-2xl">
               Every application gets three scheduled follow-ups, drafted for you. Review, edit, send from your own
               inbox, then mark it sent. Nothing is ever sent automatically.
@@ -633,7 +633,7 @@ export default function OutreachPage() {
                   {filter === 'due' ? 'Nothing is due right now.' : filter === 'upcoming' ? 'No scheduled follow-ups yet.' : 'No completed steps yet.'}
                 </p>
                 <p className="text-xs text-ink-muted max-w-sm mx-auto leading-relaxed">
-                  Mark a job as applied from the Chrome extension and the Autopilot schedules three follow-ups — with
+                  Mark a job as applied from the Chrome extension and ApplyRecall schedules three follow-ups — with
                   any HR email it found on the page already attached.
                 </p>
               </div>
@@ -771,7 +771,7 @@ export default function OutreachPage() {
                 <div className="p-8 text-center space-y-2">
                   <Mail className="w-7 h-7 text-ink-disabled mx-auto" />
                   <p className="text-xs text-ink-muted leading-relaxed">
-                    Choose a step and the Autopilot writes a short, factual email using the role, company, your name
+                    Choose a step and ApplyRecall writes a short, factual email using the role, company, your name
                     and any contact you saved. Edit it freely before sending.
                   </p>
                 </div>

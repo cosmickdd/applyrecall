@@ -14,18 +14,18 @@ module.exports = {
           light: "#EEF2FF",
           canvas: "#FFFFFF",
           surface: "#FFFFFF",
-          soft: "#F9FAFB",
-          subtle: "#F3F4F6",
+          soft: "#F3F5FA",
+          subtle: "#EEF2F9",
         },
         ink: {
-          primary: "#111827",
-          secondary: "#4B5563",
-          muted: "#70747D",
-          disabled: "#9CA3AF"
+          primary: "#0F172A",
+          secondary: "#475569",
+          muted: "#64748B",
+          disabled: "#94A3B8"
         },
         edge: {
-          default: "#E5E7EB",
-          strong: "#D1D5DB"
+          default: "#E6EBF4",
+          strong: "#CBD5E1"
         },
         status: {
           success: "#15803D",
@@ -35,14 +35,14 @@ module.exports = {
         }
       },
       borderRadius: {
-        'sm': '8px',
-        'btn': '12px',
-        'card': '16px',
-        'container': '20px'
+        'sm': '10px',
+        'btn': '14px',
+        'card': '20px',
+        'container': '24px'
       },
       boxShadow: {
-        'subtle': '0 2px 8px rgba(17, 24, 39, 0.04)',
-        'hover': '0 4px 12px rgba(17, 24, 39, 0.07)',
+        'subtle': '0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08)',
+        'hover': '0 4px 12px rgba(15, 23, 42, 0.06), 0 14px 30px -12px rgba(15, 23, 42, 0.12)',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

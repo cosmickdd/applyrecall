@@ -10,8 +10,8 @@
 
 body {
   font-family: var(--font-inter);
-  background-color: #F9FAFB;
-  color: #111827;
+  background-color: #F3F5FA;
+  color: #0F172A;
   -webkit-font-smoothing: antialiased;
   margin: 0;
   padding: 0;
@@ -26,11 +26,11 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #D1D5DB;
+  background: #CBD5E1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #9CA3AF;
+  background: #94A3B8;
 }
 
 /* Editorial serif used by the landing page headings (Source Serif 4) */
