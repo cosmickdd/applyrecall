@@ -8,13 +8,13 @@
 
 | Field | Current State |
 | --- | --- |
-| **Active Phase** | **Phase 2 Complete** — Ready for **Phase 3: Pre-Apply Fit Check, Referral DM, Interview Prep & NL Telegram** |
-| **Last Completed Work** | Phase 2: Gemini answer tailoring (`POST /api/answers/tailor`), self-learning upsert (`POST /api/answers/learn`), unknown ATS field mapping (`POST /api/profile/map-fields`), Chrome extension **Tailor** button + submission edit capture, rebuilt `applyrecall-extension.zip`, and 4 new Phase 2 tests |
-| **Latest Code Commit** | Updated on push of Phase 2 (`test_phase2_smart_answers.py` + Phase 2 implementation) |
+| **Active Phase** | **Phase 3 Complete** — Ready for **Phase 4: Usage Metering & UPI Validation Readiness** |
+| **Last Completed Work** | Phase 3: Pre-apply Fit Check (`POST /api/applications/fit-check` + Chrome extension **Check fit** card), LinkedIn Referral DM (`kind="referral_dm"` `<65`w mode in `FollowUpModal` & `/outreach`), 1-click Interview Prep Brief (`POST /api/applications/{id}/prep` + `InterviewPrepCard` drawer + auto Telegram push on `Interview` transition), NL Telegram mobile capture, rebuilt `applyrecall-extension.zip`, and 4 new Phase 3 tests |
+| **Latest Code Commit** | Updated on push of Phase 3 (`test_phase3_features.py` + Phase 3 implementation) |
 | **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
 | **Extension Prompt Tests** | `node scripts/test_extension_prompt_rules.js` — **PASSED** (`all project prompt cases passed`) |
-| **Backend Tests (`pytest`)** | **56 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
-| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 3**: `POST /api/applications/fit-check`, Referral DM generator, `POST /api/applications/{id}/prep`, and NL Telegram |
+| **Backend Tests (`pytest`)** | **60 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
+| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 4**: Usage metering (`006_plans_and_usage.sql`), `require_ai_credit` limits, and Placement Pass upgrade modal |
 
 ---
 
@@ -72,11 +72,12 @@ Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · 
 - [x] Add **Tailor** action + field mapping + self-learning edit capture in `extension/content.js`, `extension/background.js`, `extension/popup.js`, `extension/popup.css`, and rebuilt `dashboard/public/applyrecall-extension.zip`.
 - [x] Verify Phase 2 tests (`backend/tests/test_phase2_smart_answers.py` — 4/4 passed; `scripts/test_extension_prompt_rules.js` — passed).
 
-### Phase 3 — Fit Check, Referral DM, Interview Prep & NL Telegram
-- [ ] Add `POST /api/applications/fit-check` + compact Fit Card in `extension/popup.js`.
-- [ ] Add LinkedIn Referral DM template/draft mode in `backend/app/routers/outreach.py`.
-- [ ] Add `POST /api/applications/{id}/prep` Interview Prep Brief generator + `/applications` UI drawer.
+### Phase 3 — Fit Check, Referral DM, Interview Prep & NL Telegram *(Completed)*
+- [x] Add `POST /api/applications/fit-check` + compact Fit Card in `extension/popup.html`, `extension/popup.js`, and `extension/content.js`.
+- [x] Add LinkedIn Referral DM template/draft mode (`kind="referral_dm"`, `<65` words) in `backend/app/routers/outreach.py`, `backend/app/services/ai.py`, `dashboard/components/FollowUpModal.tsx`, and `dashboard/app/outreach/page.tsx`.
+- [x] Add `POST /api/applications/{id}/prep` Interview Prep Brief generator + `InterviewPrepCard` in `dashboard/app/applications/page.tsx` + automatic Telegram push on status transition to `Interview`.
 - [x] Add natural-language intent handling to `backend/app/services/telegram_service.py` (Gemini copilot + `/prep` interview brief + `/start CODE` deep linking + auto webhook registration + `@APPLYRECALLBOT` website links + mobile `/apply`, `/saved`, Share URLs, inline action buttons, screenshot & voice note multimodal capture via `application_capture.py`).
+- [x] Verify Phase 3 tests (`backend/tests/test_phase3_features.py` — 4/4 passed) & rebuild `dashboard/public/applyrecall-extension.zip`.
 
 ### Phase 4 — Usage Metering & UPI Validation Readiness
 - [ ] Add `006_plans_and_usage.sql` (`plan`, `plan_expires_at`, `ai_credits_used`, `usage_events`).

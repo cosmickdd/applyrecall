@@ -22,6 +22,7 @@ const KIND_LABELS: Record<string, string> = {
   follow_up: 'First follow-up',
   nudge: 'Second nudge',
   referral_ask: 'Referral ask',
+  referral_dm: 'LinkedIn referral DM',
   graceful_close: 'Final note',
   thank_you: 'Thank you',
 };
@@ -116,13 +117,13 @@ export default function FollowUpModal({ application, stepId, onClose, onSent }: 
     setBusy('regenerate');
     setNotice(null);
     try {
-      if (outreachId) {
+      if (outreachId && kind !== 'referral_dm') {
         const draft = await api.getOutreachDraft(outreachId, true);
         applyDraft(draft, outreachId, kind);
         setNotice(draft.ai_generated ? 'Fresh draft from Gemini.' : 'Fresh draft from the built-in template.');
       } else {
         const preview = await api.previewOutreachDraft({ application_id: application.id, kind: kind || 'follow_up' });
-        applyDraft(preview, null, kind);
+        applyDraft(preview, kind === 'referral_dm' ? null : outreachId, kind);
         setNotice(preview.ai_generated ? 'Fresh draft from Gemini.' : 'Fresh draft from the built-in template.');
       }
     } catch (err: any) {
@@ -132,9 +133,29 @@ export default function FollowUpModal({ application, stepId, onClose, onSent }: 
     }
   };
 
+  const switchMode = async (nextKind: 'follow_up' | 'referral_dm') => {
+    if (nextKind === kind || busy) return;
+    setBusy('regenerate');
+    setNotice(null);
+    try {
+      const preview = await api.previewOutreachDraft({ application_id: application.id, kind: nextKind });
+      applyDraft(preview, nextKind === 'referral_dm' ? null : outreachId, nextKind);
+      setNotice(
+        nextKind === 'referral_dm'
+          ? 'Drafted a concise LinkedIn DM (<65 words). Paste directly in LinkedIn.'
+          : 'Switched back to email follow-up draft.'
+      );
+    } catch (err: any) {
+      setNotice(err?.message || 'Could not switch draft mode.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
+      const textToCopy = kind === 'referral_dm' ? body : `Subject: ${subject}\n\n${body}`;
+      await navigator.clipboard.writeText(textToCopy);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (_) {
@@ -249,18 +270,72 @@ export default function FollowUpModal({ application, stepId, onClose, onSent }: 
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-2 flex-wrap text-[11px]">
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold ${
-                    aiGenerated
-                      ? 'bg-brand-light text-brand-deep border-blue-200'
-                      : 'bg-brand-subtle text-ink-secondary border-edge-default'
-                  }`}
-                >
-                  {aiGenerated ? <Sparkles className="w-3 h-3" /> : null}
-                  {aiGenerated ? `Gemini · ${model || 'ai'}` : 'Template draft'}
-                </span>
+              <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold ${
+                      aiGenerated
+                        ? 'bg-brand-light text-brand-deep border-blue-200'
+                        : 'bg-brand-subtle text-ink-secondary border-edge-default'
+                    }`}
+                  >
+                    {aiGenerated ? <Sparkles className="w-3 h-3" /> : null}
+                    {aiGenerated ? `Gemini · ${model || 'ai'}` : 'Template draft'}
+                  </span>
+                  {kind === 'referral_dm' ? (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full border font-semibold ${
+                        (body.trim() ? body.trim().split(/\s+/).length : 0) <= 65
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {body.trim() ? body.trim().split(/\s+/).length : 0}/65 words
+                    </span>
+                  ) : null}
+                </div>
+                <div className="inline-flex items-center rounded-btn border border-edge-default bg-brand-subtle p-0.5">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => switchMode('follow_up')}
+                    className={`px-2 py-0.5 rounded-[5px] font-semibold transition-colors ${
+                      kind !== 'referral_dm'
+                        ? 'bg-white text-ink-primary shadow-subtle'
+                        : 'text-ink-muted hover:text-ink-primary'
+                    }`}
+                  >
+                    Follow-up Email
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => switchMode('referral_dm')}
+                    className={`px-2 py-0.5 rounded-[5px] font-semibold transition-colors ${
+                      kind === 'referral_dm'
+                        ? 'bg-white text-brand-deep shadow-subtle'
+                        : 'text-ink-muted hover:text-ink-primary'
+                    }`}
+                  >
+                    LinkedIn DM
+                  </button>
+                </div>
               </div>
+              {kind === 'referral_dm' && application?.company ? (
+                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-btn bg-brand-subtle border border-edge-default text-[11px]">
+                  <span className="text-ink-secondary">
+                    Short referral DM — copy and paste directly on LinkedIn.
+                  </span>
+                  <a
+                    href={`https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(application.company)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-brand-blue hover:underline ml-2 shrink-0"
+                  >
+                    Find people at {application.company} ↗
+                  </a>
+                </div>
+              ) : null}
 
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import TopBar from '@/components/TopBar';
 import AddApplicationModal from '@/components/AddApplicationModal';
 import FollowUpModal from '@/components/FollowUpModal';
+import InterviewPrepCard from '@/components/InterviewPrepCard';
 import { 
   Plus, 
   Search, 
@@ -322,6 +323,13 @@ export default function ApplicationsPage() {
                     </p>
                   </div>
                 )}
+
+                <InterviewPrepCard
+                  applicationId={selectedApp.id}
+                  company={selectedApp.company}
+                  position={selectedApp.position}
+                  status={selectedApp.status}
+                />
 
                 {/* Timeline Events */}
                 <div className="pt-4 border-t border-edge-default">

@@ -50,7 +50,7 @@ async def preview_draft(
     conn=Depends(get_db),
 ):
     """Drafts a one-off message (e.g. a referral ask) without saving it."""
-    if req.kind not in {"follow_up", "nudge", "referral_ask", "graceful_close", "thank_you"}:
+    if req.kind not in {"follow_up", "nudge", "referral_ask", "referral_dm", "graceful_close", "thank_you"}:
         raise HTTPException(status_code=400, detail="Unknown message kind.")
     draft = await outreach.preview_draft(
         conn, user_id, req.application_id, kind=req.kind,

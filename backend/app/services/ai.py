@@ -46,6 +46,7 @@ KIND_LABELS = {
     "follow_up": "first follow-up after applying",
     "nudge": "short, friendly second nudge on the same thread",
     "referral_ask": "referral request to a person at the company",
+    "referral_dm": "short LinkedIn referral DM under 65 words, warm and ready to paste",
     "graceful_close": "respectful final note that keeps the door open",
     "thank_you": "thank-you note after an interview",
 }
@@ -100,7 +101,15 @@ def _fallback_draft(
         else f"I recently applied for the {position} role at {company}"
     )
 
-    if kind == "referral_ask":
+    if kind == "referral_dm":
+        subject = f"LinkedIn DM — {position} at {company}"
+        first_name = recipient.split()[0] if recipient != "Hiring Team" else "there"
+        body = (
+            f"Hi {first_name}, I saw the {position} opening at {company} and just applied. "
+            f"Since you work on the team, I'd be grateful if you'd consider referring me or "
+            f"sharing any quick tip on what your team values most. Happy to send my resume if helpful. Thanks — {student}"
+        )
+    elif kind == "referral_ask":
         subject = f"Quick question about the {position} role at {company}"
         body = "\n".join(
             [
@@ -211,6 +220,13 @@ def _build_prompt(
         "application_status": application_status,
         "student_notes": (notes or "").strip() or None,
     }
+    if kind == "referral_dm":
+        return (
+            "Write ONE concise LinkedIn referral DM ready to paste into a message box.\n"
+            f"Context (JSON): {json.dumps(context, ensure_ascii=False)}\n"
+            "Rules: STRICTLY under 65 words for body, conversational warm tone, reference company "
+            "and role naturally, no fabricated facts, put a short label in 'subject' like 'LinkedIn DM'."
+        )
     return (
         "Write one email for this situation.\n"
         f"Context (JSON): {json.dumps(context, ensure_ascii=False)}\n"
@@ -1065,3 +1081,272 @@ async def generate_interview_prep(
     if not result:
         return None
     return _clean_ai_str(result[0].get("brief"), 1800) or None
+
+
+_FIT_STOPWORDS = {
+    "with", "that", "this", "from", "have", "your", "will", "work", "team", "role",
+    "looking", "experience", "skills", "required", "preferred", "using", "about", "strong",
+}
+
+
+def _extract_keywords(text: str) -> List[str]:
+    tokens = re.findall(r"[a-zA-Z][a-zA-Z0-9+#.-]{2,20}", (text or "").lower())
+    seen: List[str] = []
+    for tok in tokens:
+        if tok not in _FIT_STOPWORDS and tok not in seen:
+            seen.append(tok)
+    return seen[:40]
+
+
+def _clamp_str_list(items: Any, limit: int, max_len: int = 220) -> List[str]:
+    if not isinstance(items, list):
+        return []
+    out: List[str] = []
+    for item in items:
+        s = _clean_ai_str(item, max_len)
+        if s and s not in out:
+            out.append(s)
+        if len(out) >= limit:
+            break
+    return out
+
+
+FIT_CHECK_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "fit_score": {"type": "INTEGER"},
+        "verdict": {"type": "STRING", "enum": ["Strong fit", "Good fit", "Stretch"]},
+        "match_summary": {"type": "STRING"},
+        "top_projects": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "matched_skills": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "gap_to_address": {"type": "STRING"},
+    },
+    "required": ["fit_score", "verdict", "match_summary", "top_projects", "gap_to_address"],
+}
+
+
+async def evaluate_job_fit(
+    *,
+    company: str,
+    position: Optional[str],
+    job_description: Optional[str],
+    profile: Dict[str, Any],
+    experiences: List[Dict[str, Any]],
+    projects: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Scores pre-apply fit strictly against the student's saved projects and experiences."""
+    pos_label = (position or "this role").strip() or "this role"
+    if is_configured():
+        ctx = {
+            "profile": {
+                k: profile.get(k)
+                for k in ("full_name", "college", "degree", "branch", "graduation_year", "summary")
+                if profile.get(k)
+            },
+            "experiences": [
+                {
+                    "company": e.get("company"),
+                    "position": e.get("position"),
+                    "description": (e.get("description") or "")[:300],
+                }
+                for e in experiences[:8]
+            ],
+            "projects": [
+                {
+                    "name": p.get("name"),
+                    "technologies": p.get("technologies"),
+                    "description": (p.get("description") or "")[:300],
+                }
+                for p in projects[:8]
+            ],
+        }
+        prompt = (
+            f"Evaluate pre-apply fit for {company} — {pos_label}.\n"
+            f"JOB_DESCRIPTION: {(job_description or '')[:3500]}\n"
+            f"STUDENT_PROFILE (JSON): {json.dumps(ctx, ensure_ascii=False)[:6000]}\n"
+            "Rules:\n"
+            "1. fit_score: integer 0-100 honest readiness estimate.\n"
+            "2. top_projects: ONLY real project/experience names from STUDENT_PROFILE that match best.\n"
+            "3. match_summary: 1-2 crisp sentences (<= 40 words) referencing real overlap.\n"
+            "4. gap_to_address: 1 concise honest gap or thing to emphasize (<= 30 words). Never invent skills."
+        )
+        result = await generate_json(
+            system_instruction="You give realistic, honest pre-apply fit checks strictly grounded in student records.",
+            prompt=prompt,
+            response_schema=FIT_CHECK_SCHEMA,
+            temperature=0.25,
+            max_output_tokens=700,
+        )
+        if result:
+            parsed, model = result
+            score = parsed.get("fit_score")
+            try:
+                score_int = max(5, min(98, int(score)))
+            except (TypeError, ValueError):
+                score_int = 70
+            verdict = _clean_ai_str(parsed.get("verdict"), 30)
+            if verdict not in {"Strong fit", "Good fit", "Stretch"}:
+                verdict = "Strong fit" if score_int >= 78 else ("Good fit" if score_int >= 58 else "Stretch")
+            summary = _clean_ai_str(parsed.get("match_summary"), 260)
+            gap = _clean_ai_str(parsed.get("gap_to_address"), 220)
+            if summary:
+                return {
+                    "fit_score": score_int,
+                    "verdict": verdict,
+                    "match_summary": summary,
+                    "top_projects": _clamp_str_list(parsed.get("top_projects"), 3, 120),
+                    "matched_skills": _clamp_str_list(parsed.get("matched_skills"), 6, 40),
+                    "gap_to_address": gap or "Emphasize relevant project outcomes in your application answers.",
+                    "ai_generated": True,
+                    "model": model,
+                }
+
+    # Deterministic rule-based fallback
+    jd_text = f"{pos_label} {job_description or ''}"
+    jd_keywords = set(_extract_keywords(jd_text))
+    scored_projects: List[Tuple[int, str]] = []
+    profile_tokens: set[str] = set(_extract_keywords(profile.get("summary") or ""))
+
+    for exp in experiences:
+        blob = f"{exp.get('company') or ''} {exp.get('position') or ''} {exp.get('description') or ''}"
+        profile_tokens.update(_extract_keywords(blob))
+    for proj in projects:
+        name = str(proj.get("name") or "").strip()
+        blob = f"{name} {proj.get('technologies') or ''} {proj.get('description') or ''}"
+        toks = set(_extract_keywords(blob))
+        profile_tokens.update(toks)
+        if name:
+            scored_projects.append((len(jd_keywords & toks), name))
+
+    scored_projects.sort(key=lambda item: item[0], reverse=True)
+    top_projects = [name for _, name in scored_projects[:2]]
+    if not top_projects and experiences:
+        top_projects = [f"{experiences[0].get('position')} at {experiences[0].get('company')}"]
+
+    overlap = sorted(jd_keywords & profile_tokens) if jd_keywords else []
+    ratio = (len(overlap) / max(1, min(len(jd_keywords), 12))) if jd_keywords else 0.5
+    score_int = max(48, min(88, int(48 + ratio * 40))) if profile_tokens else 50
+    verdict = "Strong fit" if score_int >= 75 else ("Good fit" if score_int >= 58 else "Stretch")
+    summary = (
+        f"Highlights {', '.join(top_projects[:2])} for {company}'s {pos_label} opening."
+        if top_projects
+        else f"Complete your projects & experiences in Profile for sharper fit matching on {company}."
+    )
+    gap = (
+        f"Address domain specifics from {company}'s description in your custom answers."
+        if jd_keywords
+        else "Add a project description that quantifies impact and stack depth."
+    )
+    return {
+        "fit_score": score_int,
+        "verdict": verdict,
+        "match_summary": summary,
+        "top_projects": top_projects,
+        "matched_skills": [s for s in overlap[:5]],
+        "gap_to_address": gap,
+        "ai_generated": False,
+        "model": "rule-based",
+    }
+
+
+STRUCTURED_PREP_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "summary": {"type": "STRING"},
+        "likely_questions": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "project_talking_points": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "questions_to_ask": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["summary", "likely_questions", "project_talking_points", "questions_to_ask"],
+}
+
+
+async def generate_structured_interview_prep(
+    *,
+    company: str,
+    position: str,
+    job_description: Optional[str],
+    notes: Optional[str],
+    submitted_answers: List[Dict[str, Any]],
+    profile: Dict[str, Any],
+    experiences: List[Dict[str, Any]],
+    projects: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Builds a 1-page structured interview prep sheet grounded strictly in saved facts."""
+    if is_configured():
+        ctx = {
+            "profile": {
+                k: profile.get(k)
+                for k in ("full_name", "college", "degree", "branch", "summary")
+                if profile.get(k)
+            },
+            "experiences": [
+                {"company": e.get("company"), "position": e.get("position"), "description": (e.get("description") or "")[:300]}
+                for e in experiences[:6]
+            ],
+            "projects": [
+                {"name": p.get("name"), "technologies": p.get("technologies"), "description": (p.get("description") or "")[:300]}
+                for p in projects[:6]
+            ],
+            "submitted_answers": [
+                {"q": a.get("question"), "a": (a.get("answer") or "")[:240]}
+                for a in submitted_answers[:5]
+            ],
+        }
+        prompt = (
+            f"Create a 1-page interview prep brief for {company} ({position}).\n"
+            f"JOB_DESCRIPTION_AND_NOTES: {(job_description or '')[:2200]} {(notes or '')[:500]}\n"
+            f"STUDENT_CONTEXT (JSON): {json.dumps(ctx, ensure_ascii=False)[:6500]}\n"
+            "Rules: reference real projects/experiences/answers from STUDENT_CONTEXT without fabricating metrics. "
+            "Provide 3-4 likely questions, 2-3 project talking points tailored to this company/role, "
+            "and 2 sharp questions to ask the interviewer."
+        )
+        result = await generate_json(
+            system_instruction="You prepare practical, concise interview prep briefs grounded strictly in the student's real records.",
+            prompt=prompt,
+            response_schema=STRUCTURED_PREP_SCHEMA,
+            temperature=0.35,
+            max_output_tokens=1100,
+        )
+        if result:
+            parsed, model = result
+            summary = _clean_ai_str(parsed.get("summary"), 360)
+            likely_q = _clamp_str_list(parsed.get("likely_questions"), 4, 220)
+            talking = _clamp_str_list(parsed.get("project_talking_points"), 3, 240)
+            ask = _clamp_str_list(parsed.get("questions_to_ask"), 3, 220)
+            if summary and likely_q:
+                return {
+                    "summary": summary,
+                    "likely_questions": likely_q,
+                    "project_talking_points": talking,
+                    "questions_to_ask": ask,
+                    "ai_generated": True,
+                    "model": model,
+                }
+
+    # Deterministic fallback
+    talking: List[str] = []
+    for p in projects[:2]:
+        tech = f" ({p.get('technologies')})" if p.get("technologies") else ""
+        desc = (p.get("description") or "").strip()[:140]
+        talking.append(f"{p.get('name')}{tech}: {desc}" if desc else f"{p.get('name')}{tech}")
+    for e in experiences[:1]:
+        talking.append(f"{e.get('position')} at {e.get('company')}: highlight scope, ownership, and outcomes.")
+    if not talking:
+        talking.append(f"Prepare a crisp 60-second walkthrough of your strongest hands-on project for {company}.")
+
+    return {
+        "summary": f"Focused interview prep for {position} at {company}, anchored in your real background and submitted answers.",
+        "likely_questions": [
+            f"Walk me through your best project and how it applies to {position} at {company}.",
+            "Tell me about a tough technical or execution bottleneck you resolved.",
+            f"Why {company}, and what drew you to this {position} role?",
+        ],
+        "project_talking_points": talking[:3],
+        "questions_to_ask": [
+            f"What does success look like in the first 90 days for this {position} role?",
+            "How does the team ship, review work, and measure impact?",
+        ],
+        "ai_generated": False,
+        "model": "rule-based",
+    }

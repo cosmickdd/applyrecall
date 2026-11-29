@@ -25,6 +25,7 @@ const KIND_LABELS: Record<string, string> = {
   follow_up: 'First follow-up',
   nudge: 'Second nudge',
   referral_ask: 'Referral ask',
+  referral_dm: 'LinkedIn referral DM',
   graceful_close: 'Final note',
   thank_you: 'Thank you',
 };
@@ -151,17 +152,32 @@ export default function OutreachPage() {
     if (!activeStep) return;
     setDraftLoading(true);
     try {
-      const result = await api.getOutreachDraft(activeStep.id, true);
-      setDraft({
-        id: result.id,
-        subject: result.subject || '',
-        body: result.body || '',
-        recipient: result.recipient_email || activeStep.contact_email || activeStep.hr_email || '',
-        contact_email: result.contact_email || activeStep.contact_email || null,
-        ai_generated: !!result.ai_generated,
-        model: result.model,
-      });
-      notify(result.ai_generated ? 'Fresh draft from Gemini.' : 'Fresh template draft.');
+      if (draft?.kind === 'referral_dm') {
+        const result = await api.previewOutreachDraft({ application_id: activeStep.application_id, kind: 'referral_dm' });
+        setDraft({
+          id: null,
+          kind: 'referral_dm',
+          subject: result.subject || '',
+          body: result.body || '',
+          recipient: '',
+          contact_email: null,
+          ai_generated: !!result.ai_generated,
+          model: result.model,
+        });
+        notify(result.ai_generated ? 'Fresh LinkedIn DM from Gemini.' : 'Fresh LinkedIn DM template.');
+      } else {
+        const result = await api.getOutreachDraft(activeStep.id, true);
+        setDraft({
+          id: result.id,
+          subject: result.subject || '',
+          body: result.body || '',
+          recipient: result.recipient_email || activeStep.contact_email || activeStep.hr_email || '',
+          contact_email: result.contact_email || activeStep.contact_email || null,
+          ai_generated: !!result.ai_generated,
+          model: result.model,
+        });
+        notify(result.ai_generated ? 'Fresh draft from Gemini.' : 'Fresh template draft.');
+      }
     } catch (error) {
       console.error(error);
       notify('Could not regenerate the draft.');
@@ -285,6 +301,29 @@ export default function OutreachPage() {
     }
   };
 
+  const referralDm = async (step: any) => {
+    setDraftLoading(true);
+    setActiveStep(step);
+    try {
+      const result = await api.previewOutreachDraft({ application_id: step.application_id, kind: 'referral_dm' });
+      setDraft({
+        id: null,
+        kind: 'referral_dm',
+        subject: result.subject || '',
+        body: result.body || '',
+        recipient: '',
+        contact_email: null,
+        ai_generated: !!result.ai_generated,
+        model: result.model,
+      });
+      notify('LinkedIn referral DM drafted (<65 words). Copy & paste directly in LinkedIn.');
+    } catch (error: any) {
+      notify(error?.message || 'Could not draft LinkedIn referral DM.');
+    } finally {
+      setDraftLoading(false);
+    }
+  };
+
   const editContact = (person: any) => {
     openContactForm({
       id: person.id,
@@ -380,7 +419,8 @@ export default function OutreachPage() {
   const copyDraft = async () => {
     if (!draft) return;
     try {
-      await navigator.clipboard.writeText(`Subject: ${draft.subject}\n\n${draft.body}`);
+      const text = draft.kind === 'referral_dm' ? draft.body : `Subject: ${draft.subject}\n\n${draft.body}`;
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (_) {
@@ -715,6 +755,13 @@ export default function OutreachPage() {
                           <Users className="w-3.5 h-3.5 text-ink-muted" />
                           Ask for referral
                         </button>
+                        <button
+                          onClick={() => referralDm(step)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-edge-default rounded-btn text-brand-deep hover:bg-brand-light"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-brand-blue" />
+                          LinkedIn DM
+                        </button>
                         {step.status === 'scheduled' && (
                           <>
                             <button
@@ -757,7 +804,9 @@ export default function OutreachPage() {
                 <div>
                   <h2 className="text-sm font-semibold text-ink-primary">Draft</h2>
                   <p className="text-[11px] text-ink-muted">
-                    {activeStep ? `${activeStep.company} · ${KIND_LABELS[activeStep.kind] || activeStep.kind}` : 'Pick a follow-up to draft it'}
+                    {activeStep
+                      ? `${activeStep.company} · ${KIND_LABELS[draft?.kind || activeStep.kind] || draft?.kind || activeStep.kind}`
+                      : 'Pick a follow-up to draft it'}
                   </p>
                 </div>
                 {activeStep && (
@@ -771,8 +820,8 @@ export default function OutreachPage() {
                 <div className="p-8 text-center space-y-2">
                   <Mail className="w-7 h-7 text-ink-disabled mx-auto" />
                   <p className="text-xs text-ink-muted leading-relaxed">
-                    Choose a step and ApplyRecall writes a short, factual email using the role, company, your name
-                    and any contact you saved. Edit it freely before sending.
+                    Choose a step and ApplyRecall writes a short, factual email or LinkedIn DM using the role, company,
+                    your name and saved contacts. Edit it freely before sending.
                   </p>
                 </div>
               ) : draftLoading ? (
@@ -783,54 +832,73 @@ export default function OutreachPage() {
                     <span className={`px-2 py-0.5 rounded-full border ${draft.ai_generated ? 'bg-brand-light text-brand-deep border-blue-200' : 'bg-brand-subtle border-edge-default'}`}>
                       {draft.ai_generated ? `Gemini · ${draft.model || 'ai'}` : 'Template'}
                     </span>
+                    {draft.kind === 'referral_dm' && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full border ${
+                          (draft.body?.trim() ? draft.body.trim().split(/\s+/).length : 0) <= 65
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border-amber-200'
+                        }`}
+                      >
+                        {draft.body?.trim() ? draft.body.trim().split(/\s+/).length : 0}/65 words
+                      </span>
+                    )}
                   </div>
 
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <label htmlFor="outreach-recipient" className="text-[11px] font-semibold text-ink-secondary shrink-0">
-                        To:
-                      </label>
-                      <input
-                        id="outreach-recipient"
-                        type="email"
-                        value={draft.recipient || ''}
-                        onChange={(event) => setDraft({ ...draft, recipient: event.target.value })}
-                        placeholder="Add a recipient email"
-                        className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-edge-default rounded-btn focus:outline-none focus:border-brand-blue"
-                      />
-                      {draft.contact_email &&
-                      (draft.recipient || '').trim().toLowerCase() === draft.contact_email.toLowerCase() ? (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-status-success whitespace-nowrap">
-                          <Check className="w-3 h-3" />
-                          Saved
-                        </span>
-                      ) : (
-                        <button
-                          onClick={saveRecipientContact}
-                          disabled={savingContact || !EMAIL_RE.test((draft.recipient || '').trim())}
-                          title={`Save this address to ${activeStep.company}'s contacts`}
-                          className="flex items-center gap-1 px-2 py-1.5 text-[10px] font-semibold text-brand-blue bg-white border border-edge-default rounded-btn hover:bg-brand-subtle disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <UserPlus className="w-3 h-3" />
-                          {savingContact ? 'Saving…' : 'Save to contacts'}
-                        </button>
-                      )}
-                    </div>
-                    <p className="text-[10px] text-ink-muted pl-6 leading-relaxed">
-                      {draft.contact_email &&
-                      (draft.recipient || '').trim().toLowerCase() === draft.contact_email.toLowerCase()
-                        ? `Saved for ${activeStep.company} — later steps and other pages reuse this address.`
-                        : `Only this draft uses it until you save it to ${activeStep.company}'s contacts.`}
+                  {draft.kind === 'referral_dm' ? (
+                    <p className="text-[11px] text-ink-muted leading-relaxed">
+                      Short LinkedIn connection note / DM — copy it directly and send to someone at {activeStep.company}.
                     </p>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="outreach-recipient" className="text-[11px] font-semibold text-ink-secondary shrink-0">
+                            To:
+                          </label>
+                          <input
+                            id="outreach-recipient"
+                            type="email"
+                            value={draft.recipient || ''}
+                            onChange={(event) => setDraft({ ...draft, recipient: event.target.value })}
+                            placeholder="Add a recipient email"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-edge-default rounded-btn focus:outline-none focus:border-brand-blue"
+                          />
+                          {draft.contact_email &&
+                          (draft.recipient || '').trim().toLowerCase() === draft.contact_email.toLowerCase() ? (
+                            <span className="flex items-center gap-1 text-[10px] font-semibold text-status-success whitespace-nowrap">
+                              <Check className="w-3 h-3" />
+                              Saved
+                            </span>
+                          ) : (
+                            <button
+                              onClick={saveRecipientContact}
+                              disabled={savingContact || !EMAIL_RE.test((draft.recipient || '').trim())}
+                              title={`Save this address to ${activeStep.company}'s contacts`}
+                              className="flex items-center gap-1 px-2 py-1.5 text-[10px] font-semibold text-brand-blue bg-white border border-edge-default rounded-btn hover:bg-brand-subtle disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <UserPlus className="w-3 h-3" />
+                              {savingContact ? 'Saving…' : 'Save to contacts'}
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-ink-muted pl-6 leading-relaxed">
+                          {draft.contact_email &&
+                          (draft.recipient || '').trim().toLowerCase() === draft.contact_email.toLowerCase()
+                            ? `Saved for ${activeStep.company} — later steps and other pages reuse this address.`
+                            : `Only this draft uses it until you save it to ${activeStep.company}'s contacts.`}
+                        </p>
+                      </div>
 
-                  <input
-                    value={draft.subject}
-                    onChange={(event) => setDraft({ ...draft, subject: event.target.value })}
-                    className="w-full px-3 py-2 text-sm font-medium border border-edge-default rounded-btn focus:outline-none focus:border-brand-blue"
-                  />
+                      <input
+                        value={draft.subject}
+                        onChange={(event) => setDraft({ ...draft, subject: event.target.value })}
+                        className="w-full px-3 py-2 text-sm font-medium border border-edge-default rounded-btn focus:outline-none focus:border-brand-blue"
+                      />
+                    </>
+                  )}
                   <textarea
-                    rows={14}
+                    rows={draft.kind === 'referral_dm' ? 8 : 14}
                     value={draft.body}
                     onChange={(event) => setDraft({ ...draft, body: event.target.value })}
                     className="w-full px-3 py-2 text-sm border border-edge-default rounded-btn focus:outline-none focus:border-brand-blue resize-none leading-relaxed"
@@ -853,22 +921,36 @@ export default function OutreachPage() {
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                       </button>
-                      <a
-                        href={mailtoHref(draft)}
-                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-edge-default rounded-btn bg-white text-ink-primary hover:bg-brand-subtle"
-                      >
-                        <Mail className="w-3.5 h-3.5 text-ink-muted" />
-                        Mail app
-                      </a>
-                      <a
-                        href={gmailHref(draft)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-brand-blue text-white rounded-btn hover:bg-brand-deep shadow-subtle"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        Gmail
-                      </a>
+                      {draft.kind === 'referral_dm' ? (
+                        <a
+                          href={`https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(activeStep.company || '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-brand-blue text-white rounded-btn hover:bg-brand-deep shadow-subtle"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Find on LinkedIn
+                        </a>
+                      ) : (
+                        <>
+                          <a
+                            href={mailtoHref(draft)}
+                            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-edge-default rounded-btn bg-white text-ink-primary hover:bg-brand-subtle"
+                          >
+                            <Mail className="w-3.5 h-3.5 text-ink-muted" />
+                            Mail app
+                          </a>
+                          <a
+                            href={gmailHref(draft)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-brand-blue text-white rounded-btn hover:bg-brand-deep shadow-subtle"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Gmail
+                          </a>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -891,8 +973,9 @@ export default function OutreachPage() {
                       </>
                     ) : (
                       <p className="text-[11px] text-ink-muted leading-relaxed">
-                        This referral draft is not tied to a scheduled step — copy it or open it in Gmail when you are
-                        ready.
+                        {draft.kind === 'referral_dm'
+                          ? 'This LinkedIn DM preview is ready to copy — open Find on LinkedIn and paste it.'
+                          : 'This referral draft is not tied to a scheduled step — copy it or open it in Gmail when you are ready.'}
                       </p>
                     )}
                   </div>

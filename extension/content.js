@@ -343,13 +343,23 @@
       }
     }
 
+    if (!description) {
+      const jdNode =
+        document.querySelector('[class*="job-description"], [class*="jobDescription"], [id*="job-description"], [data-testid*="job-description"]') ||
+        document.querySelector("article") ||
+        document.querySelector("main");
+      if (jdNode && jdNode.innerText) {
+        description = jdNode.innerText.replace(/\s+/g, " ").trim();
+      }
+    }
+
     return {
       company,
       position,
       job_url: window.location.href,
       source,
       ats_platform: atsPlatform,
-      description: description.substring(0, 500),
+      description: description.substring(0, 1800),
       location,
       employment_type: employmentType,
       contacts: extractEmailContacts(company)

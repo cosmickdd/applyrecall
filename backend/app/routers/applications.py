@@ -1,4 +1,6 @@
 from datetime import datetime, timezone, timedelta
+import html
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
 from app.database import get_db, now_iso, new_uuid, db_transaction
@@ -11,10 +13,15 @@ from app.models.schemas import (
     ApplicationEventCreate,
     ApplicationEventResponse,
     FollowUpDraftRequest,
-    FollowUpDraftResponse
+    FollowUpDraftResponse,
+    FitCheckRequest,
+    FitCheckResponse,
+    InterviewPrepResponse,
 )
 from app.services.followup import generate_followup_draft
-from app.services import outreach
+from app.services import ai, outreach, telegram_service
+
+logger = logging.getLogger("applyrecall.applications")
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -97,6 +104,103 @@ async def create_application(
     cursor = await conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,))
     row = await cursor.fetchone()
     return ApplicationResponse(**dict(row))
+
+
+async def _load_student_records(conn, user_id: str) -> tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    prof_row = await (await conn.execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,))).fetchone()
+    exp_rows = await (await conn.execute("SELECT * FROM experiences WHERE user_id = ?", (user_id,))).fetchall()
+    proj_rows = await (await conn.execute("SELECT * FROM projects WHERE user_id = ?", (user_id,))).fetchall()
+    return (
+        dict(prof_row) if prof_row else {},
+        [dict(r) for r in exp_rows],
+        [dict(r) for r in proj_rows],
+    )
+
+
+async def _build_and_optionally_push_prep(
+    conn,
+    user_id: str,
+    app_row: Dict[str, Any],
+    *,
+    send_telegram: bool = False,
+) -> InterviewPrepResponse:
+    app_id = str(app_row["id"])
+    profile, experiences, projects = await _load_student_records(conn, user_id)
+    ans_rows = await (
+        await conn.execute(
+            "SELECT question, answer FROM application_answers WHERE application_id = ? AND user_id = ? ORDER BY created_at ASC",
+            (app_id, user_id),
+        )
+    ).fetchall()
+    prep = await ai.generate_structured_interview_prep(
+        company=app_row["company"],
+        position=app_row["position"],
+        job_description=app_row.get("description"),
+        notes=app_row.get("notes"),
+        submitted_answers=[dict(r) for r in ans_rows],
+        profile=profile,
+        experiences=experiences,
+        projects=projects,
+    )
+
+    telegram_sent = False
+    if send_telegram:
+        try:
+            tg_row = await (
+                await conn.execute(
+                    "SELECT chat_id FROM telegram_connections WHERE user_id = ? AND is_active = TRUE ORDER BY connected_at DESC LIMIT 1",
+                    (user_id,),
+                )
+            ).fetchone()
+            if tg_row and tg_row["chat_id"]:
+                q_lines = "\n".join(f"• {html.escape(q)}" for q in prep["likely_questions"][:3])
+                p_lines = "\n".join(f"• {html.escape(p)}" for p in prep["project_talking_points"][:2])
+                msg = (
+                    f"🎯 <b>Interview Prep — {html.escape(app_row['company'])} ({html.escape(app_row['position'])})</b>\n\n"
+                    f"{html.escape(prep['summary'])}\n\n"
+                    f"<b>Likely questions:</b>\n{q_lines}\n\n"
+                    f"<b>Talking points:</b>\n{p_lines}"
+                )
+                res = await telegram_service.send_telegram_message(str(tg_row["chat_id"]), msg)
+                telegram_sent = bool(res.success)
+        except Exception as exc:
+            logger.warning("Telegram interview prep push skipped app=%s err=%s", app_id, exc)
+
+    return InterviewPrepResponse(
+        application_id=app_id,
+        company=app_row["company"],
+        position=app_row["position"],
+        summary=prep["summary"],
+        likely_questions=prep["likely_questions"],
+        project_talking_points=prep["project_talking_points"],
+        questions_to_ask=prep["questions_to_ask"],
+        ai_generated=bool(prep["ai_generated"]),
+        model=prep["model"],
+        telegram_sent=telegram_sent,
+    )
+
+
+@router.post("/fit-check", response_model=FitCheckResponse)
+async def check_application_fit(
+    req: FitCheckRequest,
+    user_id: str = Depends(get_current_user_id),
+    conn=Depends(get_db),
+):
+    """Scores pre-apply readiness from the job posting and the student's real vault."""
+    company = (req.company or "").strip()
+    if not company:
+        raise HTTPException(status_code=400, detail="Company name is required.")
+    profile, experiences, projects = await _load_student_records(conn, user_id)
+    result = await ai.evaluate_job_fit(
+        company=company,
+        position=req.position,
+        job_description=req.job_description,
+        profile=profile,
+        experiences=experiences,
+        projects=projects,
+    )
+    return FitCheckResponse(**result)
+
 
 @router.get("/{app_id}", response_model=Dict[str, Any])
 async def get_application_detail(
@@ -197,6 +301,8 @@ async def update_application(
 
     cursor = await conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,))
     updated_row = await cursor.fetchone()
+    if new_status and new_status != old_status and new_status == "Interview" and updated_row:
+        await _build_and_optionally_push_prep(conn, user_id, dict(updated_row), send_telegram=True)
     return ApplicationResponse(**dict(updated_row))
 
 @router.delete("/{app_id}")
@@ -387,3 +493,20 @@ async def get_followup_draft_for_application(
     )
     
     return FollowUpDraftResponse(**draft)
+
+
+@router.post("/{app_id}/prep", response_model=InterviewPrepResponse)
+async def generate_application_interview_prep(
+    app_id: str,
+    send_telegram: bool = Query(False, description="Also send a copy to linked Telegram bot"),
+    user_id: str = Depends(get_current_user_id),
+    conn=Depends(get_db),
+):
+    """Builds a 1-page interview prep brief from the JD, projects, and submitted answers."""
+    cursor = await conn.execute(
+        "SELECT * FROM applications WHERE id = ? AND user_id = ?", (app_id, user_id)
+    )
+    app_row = await cursor.fetchone()
+    if not app_row:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    return await _build_and_optionally_push_prep(conn, user_id, dict(app_row), send_telegram=send_telegram)

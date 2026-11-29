@@ -63,6 +63,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   const atsBadge = $("ats-badge");
   const activeStatusBadge = $("active-status-badge");
   const startAppBtn = $("start-application-btn");
+  const checkFitBtn = $("check-fit-btn");
+  const fitCheckPanel = $("fit-check-panel");
+  const fitVerdictBadge = $("fit-verdict-badge");
+  const fitScoreBadge = $("fit-score-badge");
+  const fitSummaryText = $("fit-summary-text");
+  const fitProjectsList = $("fit-projects-list");
+  const fitGapText = $("fit-gap-text");
   const autoTrackCheck = $("auto-track-check");
 
   // Autofill
@@ -287,6 +294,60 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (jobLocationEl) jobLocationEl.classList.remove("hidden");
     } else if (jobLocationEl) {
       jobLocationEl.classList.add("hidden");
+    }
+    if (checkFitBtn) checkFitBtn.disabled = false;
+  }
+
+  async function runFitCheck() {
+    await ready;
+    if (!context.profile) {
+      showToast("Connect your account first.", "error");
+      return;
+    }
+    if (!context.job || !context.job.company) {
+      showToast("Open a job listing first to check your fit.", "error");
+      return;
+    }
+    if (checkFitBtn) {
+      checkFitBtn.disabled = true;
+      checkFitBtn.textContent = "Checking…";
+    }
+    try {
+      const response = await apiFetch("/applications/fit-check", {
+        method: "POST",
+        body: JSON.stringify({
+          company: context.job.company,
+          position: context.job.position || null,
+          job_description: context.job.description || null,
+          location: context.job.location || null
+        })
+      });
+      if (!response.ok) throw new Error("Could not run fit check.");
+      const data = await response.json();
+
+      if (fitVerdictBadge) fitVerdictBadge.textContent = data.verdict || "Good fit";
+      if (fitScoreBadge) fitScoreBadge.textContent = `${data.fit_score || 0}% match`;
+      if (fitSummaryText) fitSummaryText.textContent = data.match_summary || "";
+      if (fitGapText) {
+        fitGapText.textContent = data.gap_to_address ? `Watch out: ${data.gap_to_address}` : "";
+      }
+      if (fitProjectsList) {
+        fitProjectsList.innerHTML = "";
+        (Array.isArray(data.top_projects) ? data.top_projects : []).forEach((proj) => {
+          const chip = document.createElement("span");
+          chip.className = "fit-chip";
+          chip.textContent = proj;
+          fitProjectsList.appendChild(chip);
+        });
+      }
+      if (fitCheckPanel) fitCheckPanel.classList.remove("hidden");
+    } catch (err) {
+      showToast(err.message || "Could not run fit check.", "error");
+    } finally {
+      if (checkFitBtn) {
+        checkFitBtn.disabled = false;
+        checkFitBtn.textContent = "Check fit";
+      }
     }
   }
 
@@ -1126,6 +1187,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       showToast(autoTrack ? "Pages with forms will be tracked automatically." : "Automatic tracking turned off.");
     });
   }
+
+  if (checkFitBtn) checkFitBtn.addEventListener("click", runFitCheck);
 
   if (startAppBtn) {
     startAppBtn.addEventListener("click", async () => {

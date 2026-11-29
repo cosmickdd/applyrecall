@@ -136,6 +136,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data || {})
     }),
+  fitCheck: (data: { company: string; position?: string; job_description?: string; location?: string }) =>
+    fetcher<any>('/applications/fit-check', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  getInterviewPrep: (appId: string, sendTelegram = false) =>
+    fetcher<any>(`/applications/${appId}/prep${sendTelegram ? '?send_telegram=true' : ''}`, {
+      method: 'POST'
+    }),
 
   // Answers
   getAnswers: (params?: { scope?: string; search?: string; company?: string }) =>

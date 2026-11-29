@@ -379,3 +379,34 @@ class FieldMapResponse(BaseModel):
     mappings: Dict[str, str] = Field(default_factory=dict)
     ai_enhanced: bool = False
     model: str = "rule-based"
+
+
+class FitCheckRequest(BaseModel):
+    company: str
+    position: Optional[str] = None
+    job_description: Optional[str] = None
+    location: Optional[str] = None
+
+
+class FitCheckResponse(BaseModel):
+    fit_score: int
+    verdict: str
+    match_summary: str
+    top_projects: List[str] = Field(default_factory=list)
+    matched_skills: List[str] = Field(default_factory=list)
+    gap_to_address: str = ""
+    ai_generated: bool = False
+    model: str = "rule-based"
+
+
+class InterviewPrepResponse(BaseModel):
+    application_id: str
+    company: str
+    position: str
+    summary: str
+    likely_questions: List[str] = Field(default_factory=list)
+    project_talking_points: List[str] = Field(default_factory=list)
+    questions_to_ask: List[str] = Field(default_factory=list)
+    ai_generated: bool = False
+    model: str = "rule-based"
+    telegram_sent: bool = False

@@ -160,8 +160,19 @@
         </label>
 
         <div class="row gap-sm mt-2">
+          <button id="check-fit-btn" class="btn btn-secondary btn-sm">Check fit</button>
           <button id="start-application-btn" class="btn btn-secondary btn-sm flex-1">Track this job manually</button>
           <span id="active-status-badge" class="tag tag-ok hidden">Tracked</span>
+        </div>
+
+        <div id="fit-check-panel" class="fit-panel hidden">
+          <div class="fit-head">
+            <span id="fit-verdict-badge" class="tag tag-ok">Good fit</span>
+            <span id="fit-score-badge" class="fit-score">75% match</span>
+          </div>
+          <p id="fit-summary-text" class="fit-summary"></p>
+          <div id="fit-projects-list" class="fit-chips"></div>
+          <p id="fit-gap-text" class="fit-gap"></p>
         </div>
       </section>
 
