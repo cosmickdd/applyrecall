@@ -4,6 +4,8 @@
 
 ApplyRecall is an intelligent job application management and memory platform designed for students and job seekers applying across dozens of careers portals and ATS platforms.
 
+> **Project Documentation & Live Tracker:** See [docs/README.md](./docs/README.md) for product strategy, architecture, revenue model, phased roadmap, and **[docs/TRACKER.md](./docs/TRACKER.md)** to see exact current status or resume after any interruption.
+
 ---
 
 ## 01. Architecture Overview

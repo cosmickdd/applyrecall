@@ -1,0 +1,106 @@
+# Execution & Interruption Recovery Tracker
+
+> **Purpose:** Single source of truth for **where we are right now**, **what was just completed**, **what broke / is blocked**, and **how to resume immediately after any interruption**.
+
+---
+
+## 1. Current Pointer (Updated: 2026-11-29)
+
+| Field | Current State |
+| --- | --- |
+| **Active Phase** | **Phase 0 — Production Stability & Core Loop Check** (Preparing to begin **Phase 1: Unified Gemini Brain + 30s Onboarding**) |
+| **Last Completed Work** | Docs & tracker created (`docs/`); Landing Page hero/features/Answer Library revamp + Apple Liquid Glass Overview revamp pushed |
+| **Latest Code Commit** | `67aa948` (`feat(landing): add bespoke Answer Library showcase visual to #answers section`) |
+| **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** as of `67aa948` |
+| **Backend Tests (`pytest`)** | **Not run after recent doc edit** (test runner lives at `backend\venv\Scripts\pytest.exe`; see `README.md` §05) |
+| **Next Immediate Action** | 1. Verify production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 1**: upgrade `backend/app/services/ai.py` + `resume_parser.py` for full AI Resume-to-Vault onboarding |
+
+---
+
+## 2. How to Resume After Any Interruption (3-Step Protocol)
+If you come back after hours, days, or an unexpected session reset:
+1. **Check Git & Working Tree:** Run `git status; git log -n 5 --oneline` to confirm whether uncommitted changes exist or what commit is live.
+2. **Read Section 1 & Section 4 below:** Confirm the current active task, any open blockers, and environment checks.
+3. **Run Baseline Sanity Check:**
+   - Frontend: `cd dashboard; npx tsc --noEmit`
+   - Backend: `cd backend; $env:PYTHONPATH="."; .\venv\Scripts\pytest.exe -v`
+4. **Continue from the first `[ ]` or `[~]` item** in Section 3.
+
+---
+
+## 3. Master Task Tracker
+
+Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · `[ ]` Pending
+
+### Completed Foundation (Pre-Roadmap & Phase 0 Code)
+- [x] **Google Search Console & Tag Manager Setup** (`38cbf91`, `c0c7206`)
+  - Added static verification file `dashboard/public/google7f64a01a413f8199.html`.
+  - Injected `GTM-WTMKFPCX` directly in `<head>` of `dashboard/app/layout.tsx`.
+  - Expanded `sitemap.ts`, `robots.ts`, and fixed `manifest.ts` icon path.
+- [x] **Overview PostgreSQL 500 Bugfix** (`f2dc642`)
+  - Fixed SQLite-only `datetime(...)` function in `backend/app/routers/dashboard.py` to direct timestamp comparison (`due_at <= ?`, `r.reminder_at <= ?`).
+- [x] **Landing Page Revamp** (`498c309`, `4577c22`, `436463c`, `02c5aa5`, `9ee32fb`, `67aa948`)
+  - Fixed hero CTA spacing (`cold-email-crowd-hero.tsx`), removed kicker pill, updated tagline to *"Apply once. Recall everything."*.
+  - Integrated shadcn `Card` (`components/ui/card.tsx`), `lib/utils.ts`, and bespoke `features-8.tsx` bento section with `#2142E7` vector graphics & simple copy.
+  - Added bespoke `/answer-library.jpg` showcase in `#answers` section (text left, visual right) and moved ATS portal grid below it.
+- [x] **Dashboard Calm Aesthetic + Apple Liquid Glass Revamp** (`f4386ff`, `ec67b99`, `1bccbaa`)
+  - Unified `tailwind.config.js` (`background`, `foreground`, `card`, `muted`, `border`, `#F3F5FA` canvas, `20px`/`24px` radii, soft shadows).
+  - Updated `Sidebar.tsx`, `TopBar.tsx`, and `AppShell.tsx` (with floating mobile pill bar).
+  - Decluttered Overview (`fernly-project-dashboard.tsx` + `app/overview/page.tsx`): removed sprint stopwatch, inner duplicate tabs, and dummy seed views; added Apple Liquid Glass `AddAppDialog`.
+  - Replaced raw technical Supabase/HTTP errors with user-friendly messages in `auth-context.tsx` and `api.ts`.
+- [x] **Project Documentation & Tracker** (`docs/`)
+  - Created `docs/README.md`, `PRODUCT_VISION.md`, `ARCHITECTURE.md`, `REVENUE_MODEL.md`, `ROADMAP.md`, and `TRACKER.md`.
+
+### Phase 0 — Environment & Live Verification
+- [!] **Vercel Environment Variables:** Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel project settings *(User confirmed they will set this; currently shows friendly message `"Sign-in is temporarily unavailable"` if unset)*.
+- [!] **Backend Environment Variables:** Confirm `GEMINI_API_KEY` and `AUTO_MIGRATE=true` (or run `005_outreach_autopilot.sql`) on production backend host (Render).
+- [ ] **End-to-End Smoke Test on Live URLs:** Sign up → Upload resume → Pair extension → Autofill 1 form → Confirm logged in `/overview` and `/outreach`.
+- [ ] **Indian Job Portal Audit (`extension/content.js`):** Test field detection on Internshala, Wellfound, Unstop, Superset alongside Greenhouse/Lever/Workday/Ashby.
+
+### Phase 1 — Unified Gemini Brain & 30s Onboarding *(Next Up)*
+- [ ] Refactor `backend/app/services/ai.py` with shared `generate_json(...)` Gemini helper + retry/fallback.
+- [ ] Upgrade `backend/app/services/resume_parser.py` to extract Profile + Experiences + Projects + 5 starter Answer Library items when `GEMINI_API_KEY` is present (keep regex fallback).
+- [ ] Add bulk-onboarding save endpoint in `backend/app/routers/profile.py`.
+- [ ] Update `dashboard/app/profile/page.tsx` with 1-click **"Save All to My Vault"** preview UI.
+- [ ] Write & run unit tests for AI resume parsing (mocked Gemini + fallback path).
+
+### Phase 2 — Smart Answer Matching, Tailoring & Self-Learning Autofill
+- [ ] Add `POST /api/answers/tailor` in `backend/app/routers/answers.py` (uses `matching.py` first, then Gemini tailoring).
+- [ ] Add `POST /api/profile/map-fields` for unknown ATS field labels.
+- [ ] Add inline **"✨ Tailor"** UI + edit-capture learning loop in `extension/content.js` & `extension/popup.js`.
+
+### Phase 3 — Fit Check, Referral DM, Interview Prep & NL Telegram
+- [ ] Add `POST /api/applications/fit-check` + compact Fit Card in `extension/popup.js`.
+- [ ] Add LinkedIn Referral DM template/draft mode in `backend/app/routers/outreach.py`.
+- [ ] Add `POST /api/applications/{id}/prep` Interview Prep Brief generator + `/applications` UI drawer.
+- [ ] Add natural-language intent handling to `backend/app/services/telegram_service.py`.
+
+### Phase 4 — Usage Metering & UPI Validation Readiness
+- [ ] Add `006_plans_and_usage.sql` (`plan`, `plan_expires_at`, `ai_credits_used`, `usage_events`).
+- [ ] Add `require_ai_credit` dependency for AI routes with generous free trial limits.
+- [ ] Add remaining-credits indicator & clean **"Placement Pass"** upgrade modal in Dashboard.
+
+---
+
+## 4. Interruption & Incident Log (What Happened, Why, How Fixed)
+
+| Date | Area | What Happened / Interrupted | Root Cause | Resolution / Current Status |
+| --- | --- | --- | --- | --- |
+| 2026-11-28 | Vercel Build | `app/og/route.tsx` failed build (`"size" is not a valid Route export field`) | Next.js only allows `size` export on `opengraph-image.tsx`, not `route.tsx` | **Resolved** (`bdbfb61`): renamed to `app/og/opengraph-image.tsx` & exported `Image()` |
+| 2026-11-28 | Google Analytics | `GA4` measurement ID missing; user provided `GTM-WTMKFPCX` and saw "Data collection isn't active" | `next/script` injected dynamically in `<body>` + Brave Shields blocks `googletagmanager.com` | **Resolved** (`c0c7206`): placed `GTM-WTMKFPCX` directly in `<head>` of `layout.tsx`; user should test with Brave Shields off & verify GTM container is published |
+| 2026-11-29 | Overview API | Dashboard showed `HTTP Error 500` & `Offline` badge after outreach push | `backend/app/routers/dashboard.py` used SQLite `datetime(...)` which fails in PostgreSQL (`PostgresConnectionWrapper` only translates `?` → `$n`) | **Resolved** (`f2dc642`): replaced with direct `due_at <= ?` and `r.reminder_at <= ?` |
+| 2026-11-29 | Overview Modal | "Add a job application" modal was transparent with background text bleeding through | `bg-card`, `bg-muted`, `text-foreground`, `border-border` were missing in `tailwind.config.js` | **Resolved** (`ec67b99`): added surface tokens to `tailwind.config.js` + styled modal with Apple Liquid Glass CSS |
+| 2026-11-29 | Auth UX | Login/Signup showed `"Supabase authentication is not configured. Please set NEXT_PUBLIC_SUPABASE_URL..."` | Raw developer error returned by `auth-context.tsx` when env vars aren't set on Vercel | **Code fixed** (`1bccbaa` shows friendly copy); **Env vars still need to be added in Vercel** |
+| 2026-11-29 | Backend Tests | Local `pytest` check failed when calling bare `pytest` / `.venv` | Venv lives at `backend\venv\Scripts\pytest.exe` (and requires `PYTHONPATH=.` + Postgres test DB) | **Noted**: Use `cd backend; $env:PYTHONPATH="."; .\venv\Scripts\pytest.exe -v` |
+
+---
+
+## 5. Key Architectural Decisions Log
+
+| Decision | Why We Chose It | Reference |
+| --- | --- | --- |
+| **Put `GTM-WTMKFPCX` directly in `<head>` with hardcoded fallback** | Matches Google's exact verification spec and works on Vercel even if env var isn't set | [layout.tsx](../dashboard/app/layout.tsx) |
+| **Keep overview free of stopwatch & dummy Kanban/Calendar tabs** | Users reported clutter and useless widgets; real Applications/Outreach/Reminders pages already exist | [fernly-project-dashboard.tsx](../dashboard/components/ui/fernly-project-dashboard.tsx) |
+| **Apple Liquid Glass modals (`rgba(255,255,255,0.92)` + `blur(32px)`)** | Gives tactile water-drop depth without sacrificing text legibility | [fernly-project-dashboard.tsx](../dashboard/components/ui/fernly-project-dashboard.tsx) |
+| **Gemini optional with deterministic templates/regex fallbacks** | App never crashes or blocks users if `GEMINI_API_KEY` is missing or rate-limited; keeps free-tier margins ~90% | [ai.py](../backend/app/services/ai.py), [resume_parser.py](../backend/app/services/resume_parser.py) |
+| **India-first UPI Season Pass instead of USD monthly card sub** | Matches student purchasing behavior (no credit card required, seasonal urgency) | [REVENUE_MODEL.md](./REVENUE_MODEL.md) |
