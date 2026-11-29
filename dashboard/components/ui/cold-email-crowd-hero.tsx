@@ -51,10 +51,8 @@ const CSS = `
 .rch .btn.ghost{border-color:transparent;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
 .rch .btn.pri{border-color:transparent;background:var(--route);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 10px 24px -10px rgba(var(--ac),.75)}
 .rch .btn.pri:hover{background:var(--route2);transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 16px 30px -10px rgba(var(--ac),.8)}
-.rch .hero{position:absolute;z-index:6;left:0;right:0;top:92px;text-align:center}
-.rch .kick{display:inline-flex;align-items:center;gap:10px;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--ink2)}
-.rch .kick i{width:6px;height:6px;border-radius:50%;background:var(--route);box-shadow:0 0 0 4px rgba(var(--ac),.16)}
-.rch h1{margin:18px 0 0;font-family:"Source Serif 4",ui-serif,Georgia,serif;font-size:84px;line-height:1.05;letter-spacing:-2.6px;font-weight:400}
+.rch .hero{position:absolute;z-index:6;left:0;right:0;top:110px;text-align:center}
+.rch h1{margin:0;font-family:"Source Serif 4",ui-serif,Georgia,serif;font-size:84px;line-height:1.05;letter-spacing:-2.6px;font-weight:400}
 .rch h1 .w{display:inline-block}
 .rch h1 em{font-style:italic;color:var(--route)}
 .rch .ph{position:relative;white-space:nowrap}
@@ -94,7 +92,7 @@ const CSS = `
 .rch .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media (max-width:1020px){.rch .links{display:none}}
 @media (max-width:900px){.rch{min-height:840px}.rch h1{font-size:56px;letter-spacing:-1.6px}.rch .lead{font-size:16px;padding:0 22px}.rch .nav .in{padding:0 16px}.rch .b4{display:none}.rch .beacon{top:436px}.rch .compose{top:510px}.rch .crowd{top:560px}}
-@media (max-width:620px){.rch{min-height:840px}.rch h1{font-size:40px;letter-spacing:-1px}.rch .hero{top:84px}.rch .kick{font-size:10.5px;letter-spacing:.1em}.rch .lead{font-size:15px}.rch .ctas{flex-direction:column;align-items:center;padding:0 20px}.rch .ctas .btn{width:100%;max-width:320px}.rch .brand{font-size:18px}.rch .acts .ghost{display:none}.rch .beacon{top:468px;width:52px;height:52px;margin-left:-26px}.rch .compose{top:534px;max-width:92vw}.rch .cbox{max-width:92vw;overflow:hidden;text-overflow:ellipsis}.rch .crowd{top:584px}}
+@media (max-width:620px){.rch{min-height:820px}.rch h1{font-size:40px;letter-spacing:-1px}.rch .hero{top:96px}.rch .lead{font-size:15px}.rch .ctas{flex-direction:column;align-items:center;padding:0 20px}.rch .ctas .btn{width:100%;max-width:320px}.rch .brand{font-size:18px}.rch .acts .ghost{display:none}.rch .beacon{top:452px;width:52px;height:52px;margin-left:-26px}.rch .compose{top:518px;max-width:92vw}.rch .cbox{max-width:92vw;overflow:hidden;text-overflow:ellipsis}.rch .crowd{top:568px}}
 @media (prefers-reduced-motion:reduce){.rch *{animation:none!important;transition:none!important}}
 `;
 
@@ -273,7 +271,7 @@ export function ColdEmailCrowdHero({ brand = "ApplyRecall", data = DEFAULT_DATA,
       tick(i / 60, 0, true); $(".p1").classList.add("lit");
     } else {
       animate(root.querySelectorAll("h1 .w"), { opacity: [0, 1], y: [28, 0], filter: ["blur(10px)", "blur(0px)"] }, { duration: 0.9, ease: [0.2, 0.7, 0.2, 1], delay: stagger(0.08) });
-      animate(root.querySelectorAll(".kick,.lead,.ctas"), { opacity: [0, 1], y: [16, 0] }, { duration: 0.8, ease: [0.2, 0.7, 0.2, 1], delay: stagger(0.1, { startDelay: 0.25 }) });
+      animate(root.querySelectorAll(".lead,.ctas"), { opacity: [0, 1], y: [16, 0] }, { duration: 0.8, ease: [0.2, 0.7, 0.2, 1], delay: stagger(0.1, { startDelay: 0.25 }) });
       animate(btile, { scale: [0, 1] }, { type: "spring", stiffness: 300, damping: 16, delay: 0.6 });
       animate(crowd, { opacity: [0, 1] }, { duration: 0.9 });
       /* frames can come slowly in a busy tab: let the clock catch up so the loop stays in real time */
@@ -305,7 +303,6 @@ export function ColdEmailCrowdHero({ brand = "ApplyRecall", data = DEFAULT_DATA,
         </div>
       </div></header>
       <main className="hero">
-        <span className="kick"><i />Application memory &amp; autopilot</span>
         <h1><span className="ph p1"><span className="w">Apply</span> <span className="w">once.</span></span> <span className="ph p2"><em><span className="w">Remember</span> <span className="w">everything.</span></em></span></h1>
         <p className="lead">{brand} fills in Greenhouse, Lever and Workday from your verified profile, remembers the answers you are proud of, and drafts the follow-up before a recruiter goes quiet. One workspace instead of five tabs.</p>
         <div className="ctas">
