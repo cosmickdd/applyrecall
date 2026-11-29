@@ -22,6 +22,7 @@ import {
   HelpCircle
 } from 'lucide-react'
 import ColdEmailCrowdHero from '@/components/ui/cold-email-crowd-hero'
+import { Features } from '@/components/ui/features-8'
 import AuthModal from '@/components/AuthModal'
 
 const FEATURES = [
@@ -249,20 +250,7 @@ export default function LandingView({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {FEATURES.map((feature) => (
-                <article key={feature.title} className="p-6 rounded-2xl bg-white border border-[#111827]/10 shadow-[0_2px_8px_rgba(17,24,39,0.04)] space-y-3 hover:border-[#2142E7]/35 transition-colors">
-                  <div className="flex items-center gap-2">
-                    <span className="w-8 h-8 rounded-lg bg-[#EEF2FF] text-[#2142E7] flex items-center justify-center">
-                      {feature.icon}
-                    </span>
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#70747D]">{feature.tag}</span>
-                  </div>
-                  <h3 className="font-editorial text-xl text-[#111827]">{feature.title}</h3>
-                  <p className="text-sm text-[#4B5563] leading-relaxed">{feature.description}</p>
-                </article>
-              ))}
-            </div>
+            <Features />
           </section>
 
           {/* Answer library + ATS */}
