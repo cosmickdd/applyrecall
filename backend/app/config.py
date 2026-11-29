@@ -73,15 +73,6 @@ class Settings:
     FOLLOWUP_SECOND_DAYS: int = int(os.getenv("FOLLOWUP_SECOND_DAYS", "5"))
     FOLLOWUP_FINAL_DAYS: int = int(os.getenv("FOLLOWUP_FINAL_DAYS", "12"))
 
-    # Usage Metering & Placement Pass (Phase 4)
-    FREE_AI_CREDITS_LIMIT: int = int(os.getenv("FREE_AI_CREDITS_LIMIT", "10"))
-    FREE_RESUME_IMPORTS_LIMIT: int = int(os.getenv("FREE_RESUME_IMPORTS_LIMIT", "1"))
-    AI_CREDITS_CYCLE_DAYS: int = int(os.getenv("AI_CREDITS_CYCLE_DAYS", "30"))
-    UPI_ID: str = os.getenv("UPI_ID", "").strip()
-    UPI_MERCHANT_NAME: str = os.getenv("UPI_MERCHANT_NAME", "ApplyRecall").strip() or "ApplyRecall"
-    SUPPORT_WHATSAPP: str = os.getenv("SUPPORT_WHATSAPP", "").strip()
-    ADMIN_TELEGRAM_CHAT_ID: str = os.getenv("ADMIN_TELEGRAM_CHAT_ID", "").strip()
-
     # Worker configuration
     ENABLE_EMBEDDED_WORKER: bool = os.getenv("ENABLE_EMBEDDED_WORKER", "false").lower() in ("true", "1", "yes")
     WORKER_INTERVAL_SECONDS: int = int(os.getenv("WORKER_INTERVAL_SECONDS", "15"))

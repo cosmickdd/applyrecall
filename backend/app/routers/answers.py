@@ -12,7 +12,7 @@ from app.models.schemas import (
     AnswerTailorResponse,
     AnswerLearnRequest,
 )
-from app.services import ai, usage_service
+from app.services import ai
 from app.services.matching import match_question, normalize_text
 
 router = APIRouter(prefix="/answers", tags=["answers"])
@@ -203,7 +203,6 @@ async def tailor_answer_for_question(
         )
 
     if ai.is_configured():
-        await usage_service.consume_ai_credit(conn, user_id, feature="answer_tailor", raise_http=True)
         profile_row = await (await conn.execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,))).fetchone()
         exp_rows = await (await conn.execute("SELECT * FROM experiences WHERE user_id = ?", (user_id,))).fetchall()
         proj_rows = await (await conn.execute("SELECT * FROM projects WHERE user_id = ?", (user_id,))).fetchall()

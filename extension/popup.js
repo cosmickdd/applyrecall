@@ -322,10 +322,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           location: context.job.location || null
         })
       });
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        throw new Error(err.detail || "Could not run fit check.");
-      }
+      if (!response.ok) throw new Error("Could not run fit check.");
       const data = await response.json();
 
       if (fitVerdictBadge) fitVerdictBadge.textContent = data.verdict || "Good fit";
@@ -541,10 +538,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           max_chars: field.maxChars || null
         })
       });
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        throw new Error(err.detail || "Could not tailor answer.");
-      }
+      if (!response.ok) throw new Error("Could not tailor answer.");
       const data = await response.json();
       if (!data.tailored || !data.answer) {
         showToast(data.explanation || "No matching info in your vault yet. Write it once and Save.", "error");
@@ -802,7 +796,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       const jobDescription = context.job ? context.job.description : "";
       const matchedAnswers = [];
       const scalarPrompts = [];
-      let quotaExhausted = false;
 
       for (const field of context.fields) {
         if (!field.prompt) continue;
@@ -811,38 +804,19 @@ document.addEventListener("DOMContentLoaded", async () => {
           continue;
         }
         try {
-          let match = null;
-          if (!quotaExhausted) {
-            const response = await apiFetch("/answers/tailor", {
-              method: "POST",
-              body: JSON.stringify({
-                question: field.prompt,
-                company,
-                role,
-                job_description: jobDescription,
-                max_chars: field.maxChars || null
-              })
-            });
-            if (response.status === 402) {
-              quotaExhausted = true;
-              showToast("Free AI credits used up — filling saved answers & profile fields.", "error");
-            } else if (response.ok) {
-              match = await response.json();
-            }
-          }
-          if (quotaExhausted) {
-            const fallbackRes = await apiFetch("/answers/match", {
-              method: "POST",
-              body: JSON.stringify({ question: field.prompt, company, role })
-            });
-            if (fallbackRes.ok) {
-              const fb = await fallbackRes.json();
-              if (fb.matched && fb.answer?.answer) {
-                match = { tailored: true, answer: fb.answer.answer };
-              }
-            }
-          }
-          if (match && match.tailored && match.answer) {
+          const response = await apiFetch("/answers/tailor", {
+            method: "POST",
+            body: JSON.stringify({
+              question: field.prompt,
+              company,
+              role,
+              job_description: jobDescription,
+              max_chars: field.maxChars || null
+            })
+          });
+          if (!response.ok) continue;
+          const match = await response.json();
+          if (match.tailored && match.answer) {
             matchedAnswers.push({
               fieldId: field.id,
               fieldName: field.name,

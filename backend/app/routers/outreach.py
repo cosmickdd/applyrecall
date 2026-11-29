@@ -8,7 +8,7 @@ from app.models.schemas import (
     OutreachPreviewRequest,
 )
 from app.routers.auth import get_current_user_id
-from app.services import outreach, usage_service
+from app.services import outreach
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 
@@ -48,7 +48,6 @@ async def preview_draft(
     req: OutreachPreviewRequest,
     user_id: str = Depends(get_current_user_id),
     conn=Depends(get_db),
-    _credit: Dict[str, Any] = Depends(usage_service.require_ai_credit("outreach_draft")),
 ):
     """Drafts a one-off message (e.g. a referral ask) without saving it."""
     if req.kind not in {"follow_up", "nudge", "referral_ask", "referral_dm", "graceful_close", "thank_you"}:
@@ -107,12 +106,6 @@ async def generate_draft(
     conn=Depends(get_db),
 ):
     """Returns the step's draft, generating it with Gemini on first use."""
-    existing_step = await outreach.get_outreach(conn, user_id, outreach_id)
-    if not existing_step:
-        raise HTTPException(status_code=404, detail="Follow-up step not found.")
-    needs_generation = regenerate or not (existing_step.get("subject") and existing_step.get("body"))
-    if needs_generation:
-        await usage_service.consume_ai_credit(conn, user_id, feature="outreach_draft", raise_http=True)
     draft = await outreach.draft_step(conn, user_id, outreach_id, regenerate=regenerate)
     if not draft:
         raise HTTPException(status_code=404, detail="Follow-up step not found.")

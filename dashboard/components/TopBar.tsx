@@ -1,9 +1,9 @@
 'use client';
 
-import { RefreshCw, Puzzle, Sparkles } from 'lucide-react';
+import { RefreshCw, Puzzle } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api, COUNTS_CHANGED_EVENT, USAGE_CHANGED_EVENT, openUpgradeModal } from '@/lib/api';
+import { api } from '@/lib/api';
 
 interface TopBarProps {
   title?: string;
@@ -18,25 +18,11 @@ export default function TopBar({ title, headingLevel = 1 }: TopBarProps) {
   const [notification, setNotification] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<'success' | 'error'>('success');
   const [syncState, setSyncState] = useState<'checking' | 'ok' | 'error'>('checking');
-  const [usageSummary, setUsageSummary] = useState<{
-    plan?: string;
-    used?: number;
-    limit?: number | null;
-    remaining?: number | null;
-  } | null>(null);
 
   const checkConnection = useCallback(async () => {
     try {
-      const summary = await api.getSummary();
+      await api.getSummary();
       setSyncState('ok');
-      if (summary) {
-        setUsageSummary({
-          plan: summary.plan,
-          used: summary.ai_credits_used,
-          limit: summary.ai_credits_limit,
-          remaining: summary.ai_credits_remaining,
-        });
-      }
     } catch {
       setSyncState('error');
     }
@@ -44,12 +30,6 @@ export default function TopBar({ title, headingLevel = 1 }: TopBarProps) {
 
   useEffect(() => {
     checkConnection();
-    window.addEventListener(USAGE_CHANGED_EVENT, checkConnection);
-    window.addEventListener(COUNTS_CHANGED_EVENT, checkConnection);
-    return () => {
-      window.removeEventListener(USAGE_CHANGED_EVENT, checkConnection);
-      window.removeEventListener(COUNTS_CHANGED_EVENT, checkConnection);
-    };
   }, [checkConnection]);
 
   const handleCheckReminders = async () => {
@@ -91,34 +71,6 @@ export default function TopBar({ title, headingLevel = 1 }: TopBarProps) {
           >
             {notification}
           </div>
-        )}
-
-        {usageSummary && (
-          <button
-            type="button"
-            onClick={() => openUpgradeModal()}
-            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ${
-              usageSummary.plan === 'pro'
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : (usageSummary.remaining ?? 0) === 0
-                ? 'bg-rose-50 text-status-error border-rose-200 hover:bg-rose-100'
-                : (usageSummary.remaining ?? 10) <= 2
-                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                : 'bg-brand-soft text-ink-secondary border-edge-default hover:text-brand-blue hover:border-brand-blue/30'
-            }`}
-            title={
-              usageSummary.plan === 'pro'
-                ? 'Placement Pass Active — Unlimited AI'
-                : 'Free AI credits remaining — click to unlock Placement Pass'
-            }
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">
-              {usageSummary.plan === 'pro'
-                ? 'Placement Pass'
-                : `${usageSummary.remaining ?? 10}/${usageSummary.limit ?? 10} AI left`}
-            </span>
-          </button>
         )}
 
         <Link

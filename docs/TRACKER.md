@@ -8,13 +8,13 @@
 
 | Field | Current State |
 | --- | --- |
-| **Active Phase** | **Phases 1–4 Complete** — Ready for **Phase 0 Production Smoke Test & Campus Launch** |
-| **Last Completed Work** | Phase 4: Usage metering migration (`006_plans_and_usage.sql` + RLS), `usage_service.py` (`require_ai_credit` + atomic credit consumption + plan expiry/monthly cycle resets), `/api/billing/status` + `/api/billing/request-pass`, Apple Liquid Glass `PlacementPassModal`, live credit pills (`TopBar`, `Sidebar`, `/settings`), graceful `402` fallback in Chrome extension (`popup.js`), rebuilt `applyrecall-extension.zip`, and 3 new Phase 4 tests |
-| **Latest Code Commit** | Updated on push of Phase 4 (`test_phase4_usage_metering.py` + Phase 4 implementation) |
+| **Active Phase** | **Phase 3 Complete** — Ready for **Phase 4: Usage Metering & UPI Validation Readiness** |
+| **Last Completed Work** | Phase 3: Pre-apply Fit Check (`POST /api/applications/fit-check` + Chrome extension **Check fit** card), LinkedIn Referral DM (`kind="referral_dm"` `<65`w mode in `FollowUpModal` & `/outreach`), 1-click Interview Prep Brief (`POST /api/applications/{id}/prep` + `InterviewPrepCard` drawer + auto Telegram push on `Interview` transition), NL Telegram mobile capture, rebuilt `applyrecall-extension.zip`, and 4 new Phase 3 tests |
+| **Latest Code Commit** | Updated on push of Phase 3 (`test_phase3_features.py` + Phase 3 implementation) |
 | **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
 | **Extension Prompt Tests** | `node scripts/test_extension_prompt_rules.js` — **PASSED** (`all project prompt cases passed`) |
-| **Backend Tests (`pytest`)** | **63 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
-| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY`, `UPI_ID` / `ADMIN_TELEGRAM_CHAT_ID`, DB migrations `005` & `006`)<br>2. Run Phase 0 live smoke test & campus ATS audit (`Internshala`, `Wellfound`, `Unstop`, `Superset`) |
+| **Backend Tests (`pytest`)** | **60 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
+| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 4**: Usage metering (`006_plans_and_usage.sql`), `require_ai_credit` limits, and Placement Pass upgrade modal |
 
 ---
 
@@ -79,11 +79,10 @@ Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · 
 - [x] Add natural-language intent handling to `backend/app/services/telegram_service.py` (Gemini copilot + `/prep` interview brief + `/start CODE` deep linking + auto webhook registration + `@APPLYRECALLBOT` website links + mobile `/apply`, `/saved`, Share URLs, inline action buttons, screenshot & voice note multimodal capture via `application_capture.py`).
 - [x] Verify Phase 3 tests (`backend/tests/test_phase3_features.py` — 4/4 passed) & rebuild `dashboard/public/applyrecall-extension.zip`.
 
-### Phase 4 — Usage Metering & UPI Validation Readiness *(Completed)*
-- [x] Add `006_plans_and_usage.sql` (`plan`, `plan_expires_at`, `ai_credits_used`, `ai_credits_reset_at`, `ai_resume_imports_used`, `bonus_ai_credits`, `usage_events` + RLS/grants + SQLite fallback parity).
-- [x] Add `require_ai_credit` & `consume_ai_credit` in `backend/app/services/usage_service.py` across AI routes (Free tier: 10 AI credits + 1 AI resume import; exact Answer Library recall & basic autofill stay unlimited/₹0; Pro: unlimited).
-- [x] Add billing/usage endpoints (`/api/billing/status`, `/api/billing/request-pass`), remaining-credits pills (`TopBar.tsx`, `Sidebar.tsx`, `settings/page.tsx`), Apple Liquid Glass `PlacementPassModal.tsx`, and Chrome extension `402` fallback (`popup.js`).
-- [x] Verify Phase 4 tests (`backend/tests/test_phase4_usage_metering.py` — 3/3 passed) & rebuild `dashboard/public/applyrecall-extension.zip`.
+### Phase 4 — Usage Metering & UPI Validation Readiness
+- [ ] Add `006_plans_and_usage.sql` (`plan`, `plan_expires_at`, `ai_credits_used`, `usage_events`).
+- [ ] Add `require_ai_credit` dependency for AI routes with generous free trial limits.
+- [ ] Add remaining-credits indicator & clean **"Placement Pass"** upgrade modal in Dashboard.
 
 ---
 

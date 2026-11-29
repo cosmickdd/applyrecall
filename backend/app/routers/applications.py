@@ -19,7 +19,7 @@ from app.models.schemas import (
     InterviewPrepResponse,
 )
 from app.services.followup import generate_followup_draft
-from app.services import ai, outreach, telegram_service, usage_service
+from app.services import ai, outreach, telegram_service
 
 logger = logging.getLogger("applyrecall.applications")
 
@@ -185,7 +185,6 @@ async def check_application_fit(
     req: FitCheckRequest,
     user_id: str = Depends(get_current_user_id),
     conn=Depends(get_db),
-    _credit: Dict[str, Any] = Depends(usage_service.require_ai_credit("fit_check")),
 ):
     """Scores pre-apply readiness from the job posting and the student's real vault."""
     company = (req.company or "").strip()
@@ -303,18 +302,7 @@ async def update_application(
     cursor = await conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,))
     updated_row = await cursor.fetchone()
     if new_status and new_status != old_status and new_status == "Interview" and updated_row:
-        tg_row = await (
-            await conn.execute(
-                "SELECT chat_id FROM telegram_connections WHERE user_id = ? AND is_active = TRUE ORDER BY connected_at DESC LIMIT 1",
-                (user_id,),
-            )
-        ).fetchone()
-        if tg_row and tg_row["chat_id"]:
-            allowed, _ = await usage_service.consume_ai_credit(
-                conn, user_id, feature="interview_prep", raise_http=False
-            )
-            if allowed:
-                await _build_and_optionally_push_prep(conn, user_id, dict(updated_row), send_telegram=True)
+        await _build_and_optionally_push_prep(conn, user_id, dict(updated_row), send_telegram=True)
     return ApplicationResponse(**dict(updated_row))
 
 @router.delete("/{app_id}")
@@ -513,7 +501,6 @@ async def generate_application_interview_prep(
     send_telegram: bool = Query(False, description="Also send a copy to linked Telegram bot"),
     user_id: str = Depends(get_current_user_id),
     conn=Depends(get_db),
-    _credit: Dict[str, Any] = Depends(usage_service.require_ai_credit("interview_prep")),
 ):
     """Builds a 1-page interview prep brief from the JD, projects, and submitted answers."""
     cursor = await conn.execute(

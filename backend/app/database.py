@@ -832,12 +832,6 @@ async def _init_sqlite_schema():
             github_url TEXT,
             summary TEXT,
             timezone TEXT DEFAULT 'UTC',
-            plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro')),
-            plan_expires_at TEXT,
-            ai_credits_used INTEGER NOT NULL DEFAULT 0,
-            ai_credits_reset_at TEXT,
-            ai_resume_imports_used INTEGER NOT NULL DEFAULT 0,
-            bonus_ai_credits INTEGER NOT NULL DEFAULT 0,
             created_at TEXT,
             updated_at TEXT
         );
@@ -1078,38 +1072,6 @@ async def _init_sqlite_schema():
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_outreach_user_status ON outreach_messages(user_id, status, due_at);")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_outreach_application ON outreach_messages(application_id);")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_outreach_reminder ON outreach_messages(reminder_id);")
-
-        # 15. Usage Events (Phase 4 AI metering & UPI pass validation)
-        await conn.execute("""
-        CREATE TABLE IF NOT EXISTS usage_events (
-            id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL,
-            feature TEXT NOT NULL,
-            ai_generated INTEGER DEFAULT 0,
-            model TEXT,
-            credits_charged INTEGER NOT NULL DEFAULT 1,
-            metadata_json TEXT,
-            created_at TEXT,
-            FOREIGN KEY (user_id) REFERENCES profiles(user_id) ON DELETE CASCADE
-        );
-        """)
-        await conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_events_user_created ON usage_events(user_id, created_at DESC);")
-
-        # Migrate profiles table if Phase 4 columns missing
-        cursor_prof_cols = await conn.execute("PRAGMA table_info(profiles);")
-        prof_cols = [row[1] for row in await cursor_prof_cols.fetchall()]
-        if "plan" not in prof_cols:
-            await conn.execute("ALTER TABLE profiles ADD COLUMN plan TEXT NOT NULL DEFAULT 'free';")
-        if "plan_expires_at" not in prof_cols:
-            await conn.execute("ALTER TABLE profiles ADD COLUMN plan_expires_at TEXT;")
-        if "ai_credits_used" not in prof_cols:
-            await conn.execute("ALTER TABLE profiles ADD COLUMN ai_credits_used INTEGER NOT NULL DEFAULT 0;")
-        if "ai_credits_reset_at" not in prof_cols:
-            await conn.execute("ALTER TABLE profiles ADD COLUMN ai_credits_reset_at TEXT;")
-        if "ai_resume_imports_used" not in prof_cols:
-            await conn.execute("ALTER TABLE profiles ADD COLUMN ai_resume_imports_used INTEGER NOT NULL DEFAULT 0;")
-        if "bonus_ai_credits" not in prof_cols:
-            await conn.execute("ALTER TABLE profiles ADD COLUMN bonus_ai_credits INTEGER NOT NULL DEFAULT 0;")
 
         # Migrate reminders table if columns missing
         cursor_rem_cols = await conn.execute("PRAGMA table_info(reminders);")

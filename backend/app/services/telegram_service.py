@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 from app.config import settings
 from app.database import now_iso, new_uuid, db_transaction
-from app.services import ai, application_capture, outreach as outreach_service, usage_service
+from app.services import ai, application_capture, outreach as outreach_service
 
 logger = logging.getLogger("applyrecall.telegram")
 
@@ -667,18 +667,6 @@ async def _draft_followup_for_company(conn, user_id: str, target_company: str) -
 
 
 async def _prep_for_app(conn, user_id: str, app: Dict[str, Any]) -> str:
-    allowed, _ = await usage_service.consume_ai_credit(
-        conn, user_id, feature="interview_prep", raise_http=False
-    )
-    if not allowed:
-        settings_url = f"{settings.FRONTEND_URL.rstrip('/')}/settings"
-        return (
-            f"🎯 <b>Interview Prep — {html.escape(app['company'])} ({html.escape(app['position'])})</b>\n\n"
-            "• Review 2 projects from your ApplyRecall profile that match this role.\n"
-            "• Prepare a crisp 60-second walkthrough of why you want this team.\n"
-            "• Ask one question about what success looks like in the first 90 days.\n\n"
-            f"<i>Free AI credits used up — unlock the Placement Pass at {html.escape(settings_url)} for tailored Gemini briefs.</i>"
-        )
     ctx = await _load_user_copilot_context(conn, user_id)
     brief = await ai.generate_interview_prep(
         company=app["company"],
@@ -1338,15 +1326,6 @@ async def handle_telegram_text_rich(
         ctx = await _load_user_copilot_context(conn, user_id)
         copilot = await ai.telegram_copilot(message=clean_text, context=ctx)
         if copilot:
-            await usage_service.log_usage_event(
-                conn,
-                user_id,
-                feature="telegram_copilot",
-                ai_generated=True,
-                model=copilot.get("model"),
-                credits_charged=0,
-                metadata={"intent": copilot.get("intent")},
-            )
             intent = copilot.get("intent")
             comp = copilot.get("company") or ""
             new_st = copilot.get("new_status") or ""

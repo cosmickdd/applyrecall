@@ -1,13 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { LayoutDashboard, Briefcase, Sparkles, BookOpen, User } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
-import { OPEN_UPGRADE_EVENT, UPGRADE_REQUIRED_EVENT } from '@/lib/api';
 import Sidebar from '@/components/Sidebar';
-import PlacementPassModal from '@/components/PlacementPassModal';
 
 const mobileNav = [
   { name: 'Overview', href: '/overview', icon: LayoutDashboard },
@@ -21,8 +19,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { token, loading, isConfigured } = useAuth();
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
-  const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
 
   const isAuthOrLanding =
     pathname === '/' ||
@@ -38,25 +34,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       router.push('/');
     }
   }, [loading, isConfigured, token, isPublicPage, pathname, router]);
-
-  useEffect(() => {
-    const onUpgradeEvent = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ message?: string }>).detail;
-      setUpgradeReason(detail?.message || null);
-      setUpgradeOpen(true);
-    };
-    window.addEventListener(UPGRADE_REQUIRED_EVENT, onUpgradeEvent);
-    window.addEventListener(OPEN_UPGRADE_EVENT, onUpgradeEvent);
-
-    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('upgrade') === '1') {
-      setUpgradeOpen(true);
-    }
-
-    return () => {
-      window.removeEventListener(UPGRADE_REQUIRED_EVENT, onUpgradeEvent);
-      window.removeEventListener(OPEN_UPGRADE_EVENT, onUpgradeEvent);
-    };
-  }, []);
 
   if (isAuthOrLanding) {
     return <main className="min-h-screen">{children}</main>;
@@ -106,12 +83,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </nav>
-
-      <PlacementPassModal
-        isOpen={upgradeOpen}
-        reason={upgradeReason}
-        onClose={() => setUpgradeOpen(false)}
-      />
     </div>
   );
 }

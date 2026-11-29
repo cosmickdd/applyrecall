@@ -4,7 +4,6 @@ from typing import Dict, Any, List
 from app.database import get_db, now_iso
 from app.routers.auth import get_current_user_id
 from app.models.schemas import DashboardSummaryResponse
-from app.services import usage_service
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -93,9 +92,7 @@ async def get_dashboard_summary(
             (user_id,)
         )
         extension_connected = bool(await cursor_ext.fetchone())
-
-    billing = await usage_service.get_billing_snapshot(conn, user_id, include_events=False)
-
+    
     return DashboardSummaryResponse(
         total_applications=total,
         awaiting_response=awaiting,
@@ -105,11 +102,7 @@ async def get_dashboard_summary(
         telegram_connected=telegram_connected,
         extension_connected=extension_connected,
         outreach_scheduled=outreach_scheduled,
-        contacts_count=contacts_count,
-        plan=billing["plan"],
-        ai_credits_used=billing["ai_credits_used"],
-        ai_credits_limit=billing["ai_credits_limit"],
-        ai_credits_remaining=billing["ai_credits_remaining"],
+        contacts_count=contacts_count
     )
 
 @router.get("/activity", response_model=List[Dict[str, Any]])
