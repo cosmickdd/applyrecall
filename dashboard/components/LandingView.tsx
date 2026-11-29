@@ -253,19 +253,21 @@ export default function LandingView({
             <Features />
           </section>
 
-          {/* Answer library + ATS */}
-          <section id="answers" className="grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-10 items-start">
-            <div className="space-y-4">
-              <span className="text-xs font-semibold text-[#70747D] uppercase tracking-widest">Answer library</span>
-              <h2 className="font-editorial text-3xl sm:text-4xl text-[#111827] tracking-tight">
+          {/* Answer library showcase */}
+          <section id="answers" className="grid grid-cols-1 lg:grid-cols-[1fr_1.15fr] gap-10 lg:gap-14 items-center">
+            <div className="space-y-5">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EEF2FF] text-[#182FA5] border border-[#2142E7]/20 uppercase tracking-wider">
+                Answer library
+              </span>
+              <h2 className="font-editorial text-3xl sm:text-4xl lg:text-[42px] leading-[1.12] text-[#111827] tracking-tight">
                 Your best answers, remembered for the next one
               </h2>
-              <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed">
-                Every approved essay answer is stored in your private vault and offered again the moment a similar prompt appears. You edit once, then reuse it forever.
+              <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed max-w-xl">
+                Save your thoughtful answers once in your private library. Whenever a similar essay prompt shows up on a new job application, ApplyRecall recalls it for you in one click.
               </p>
-              <div className="flex flex-wrap gap-2 pt-2 text-xs font-medium text-[#4B5563]">
+              <div className="flex flex-wrap gap-2 pt-1 text-xs font-medium text-[#4B5563]">
                 {['Essay recall', 'Role-aware rewrites', 'Version history', 'One-click insert'].map((tag) => (
-                  <span key={tag} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#111827]/10">
+                  <span key={tag} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#E6EBF4] shadow-sm">
                     <Check className="w-3.5 h-3.5 text-[#2142E7]" />
                     {tag}
                   </span>
@@ -273,22 +275,34 @@ export default function LandingView({
               </div>
             </div>
 
-            <div className="p-6 sm:p-8 rounded-3xl bg-white border border-[#111827]/10 shadow-[0_2px_8px_rgba(17,24,39,0.04)] space-y-6">
-              <div className="space-y-2">
-                <span className="text-xs font-semibold text-[#70747D] uppercase tracking-widest">Universal ATS compatibility</span>
-                <h3 className="font-editorial text-2xl text-[#111827]">Works everywhere you apply</h3>
+            <div className="rounded-[28px] overflow-hidden border border-[#E6EBF4] bg-white shadow-[0_24px_60px_-20px_rgba(33,66,231,0.16)]">
+              <img
+                src="/answer-library.jpg"
+                alt="ApplyRecall Answer Library recalling a saved essay response into a job application form"
+                className="w-full h-auto block"
+              />
+            </div>
+          </section>
+
+          {/* Universal ATS compatibility */}
+          <section aria-label="Supported job platforms" className="p-6 sm:p-8 rounded-[28px] bg-white border border-[#E6EBF4] shadow-[0_2px_10px_rgba(17,24,39,0.04)] space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div className="space-y-1">
+                <span className="text-xs font-semibold text-[#64748B] uppercase tracking-widest">Works everywhere you apply</span>
+                <h2 className="font-editorial text-2xl sm:text-3xl text-[#111827]">Supported job boards &amp; ATS portals</h2>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                {ATS_PLATFORMS.map((ats) => (
-                  <div key={ats.name} className="p-3.5 rounded-xl bg-[#F8FAFF] border border-[#111827]/10 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-[#2142E7]" />
-                      <span className="font-bold text-[#111827] text-xs">{ats.name}</span>
-                    </div>
-                    <p className="text-[11px] text-[#6B7280] pl-5">{ats.desc}</p>
+              <p className="text-xs text-[#64748B]">Detects fields automatically across major hiring platforms.</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {ATS_PLATFORMS.map((ats) => (
+                <div key={ats.name} className="p-3.5 rounded-2xl bg-[#F7F9FD] border border-[#E6EBF4] space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-[#2142E7]" />
+                    <span className="font-semibold text-[#111827] text-xs">{ats.name}</span>
                   </div>
-                ))}
-              </div>
+                  <p className="text-[11px] text-[#64748B] pl-5">{ats.desc}</p>
+                </div>
+              ))}
             </div>
           </section>
 
