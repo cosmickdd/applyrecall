@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from typing import Dict, Any, List
 from app.database import get_db, now_iso, new_uuid, db_transaction
 from app.routers.auth import get_current_user_id, ensure_profile_exists
-from app.services import ai
+from app.services import ai, usage_service
 from app.services.resume_parser import (
     FIELD_ORDER,
     MAX_RESUME_BYTES,
@@ -96,7 +96,8 @@ async def update_profile(
 @router.post("/resume-autofill", response_model=Dict[str, Any])
 async def resume_autofill(
     file: UploadFile = File(...),
-    user_id: str = Depends(get_current_user_id)
+    user_id: str = Depends(get_current_user_id),
+    conn=Depends(get_db),
 ):
     """Reads an uploaded resume and returns the profile fields found in it.
 
@@ -121,6 +122,7 @@ async def resume_autofill(
             detail="We could not read any text from that resume. If it is a scanned PDF, upload a text-based PDF, DOCX, or TXT file instead."
         )
 
+    await usage_service.consume_ai_credit(conn, user_id, feature="resume_import", raise_http=True)
     parsed = await parse_resume_with_ai_fallback(text)
     return {
         "fields": parsed["fields"],
@@ -271,6 +273,7 @@ def _rule_based_field_map(labels: List[str]) -> Dict[str, str]:
 async def map_unknown_form_fields(
     req: FieldMapRequest,
     user_id: str = Depends(get_current_user_id),
+    conn=Depends(get_db),
 ):
     """Maps unfamiliar ATS field labels to standard ApplyRecall profile keys."""
     labels = [str(l).strip()[:120] for l in (req.labels or []) if str(l).strip()][:25]
@@ -281,13 +284,17 @@ async def map_unknown_form_fields(
     remaining = [lbl for lbl in labels if lbl not in rule_map]
 
     if remaining and ai.is_configured():
-        ai_res = await ai.map_unknown_fields_with_ai(remaining)
-        if ai_res:
-            ai_map, model_used = ai_res
-            valid_keys = set(FIELD_ORDER) | {"full_name"}
-            clean_ai = {k: v for k, v in ai_map.items() if v in valid_keys}
-            merged = {**rule_map, **clean_ai}
-            return FieldMapResponse(mappings=merged, ai_enhanced=True, model=model_used)
+        allowed, _ = await usage_service.consume_ai_credit(
+            conn, user_id, feature="map_fields", raise_http=False
+        )
+        if allowed:
+            ai_res = await ai.map_unknown_fields_with_ai(remaining)
+            if ai_res:
+                ai_map, model_used = ai_res
+                valid_keys = set(FIELD_ORDER) | {"full_name"}
+                clean_ai = {k: v for k, v in ai_map.items() if v in valid_keys}
+                merged = {**rule_map, **clean_ai}
+                return FieldMapResponse(mappings=merged, ai_enhanced=True, model=model_used)
 
     return FieldMapResponse(mappings=rule_map, ai_enhanced=False, model="rule-based")
 

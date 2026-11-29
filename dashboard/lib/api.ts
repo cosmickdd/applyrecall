@@ -3,10 +3,25 @@
 
 // Badge counts live in the sidebar; any outreach/reminder mutation tells it to refill.
 export const COUNTS_CHANGED_EVENT = 'applyrecall:counts-changed';
+export const USAGE_CHANGED_EVENT = 'applyrecall:usage-changed';
+export const UPGRADE_REQUIRED_EVENT = 'applyrecall:upgrade-required';
+export const OPEN_UPGRADE_EVENT = 'applyrecall:open-upgrade';
 
 function notifyCountsChanged() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(COUNTS_CHANGED_EVENT));
+  }
+}
+
+function notifyUsageChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(USAGE_CHANGED_EVENT));
+  }
+}
+
+export function openUpgradeModal(message?: string) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_UPGRADE_EVENT, { detail: { message } }));
   }
 }
 
@@ -96,7 +111,24 @@ async function fetcher<T>(url: string, options: RequestInit = {}): Promise<T> {
       }
     }
     const errorBody = await response.json().catch(() => ({}));
-    throw new Error(friendlyHttpError(response.status, errorBody.detail));
+    const friendlyMsg = friendlyHttpError(response.status, errorBody.detail);
+    if (response.status === 402 && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(UPGRADE_REQUIRED_EVENT, { detail: { message: friendlyMsg } })
+      );
+      notifyUsageChanged();
+    }
+    throw new Error(friendlyMsg);
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    options.method === 'POST' &&
+    /(\/fit-check|\/prep|\/answers\/tailor|\/outreach\/(preview|[^/]+\/draft)|\/profile\/resume-autofill|\/billing\/request-pass)/.test(
+      url
+    )
+  ) {
+    notifyUsageChanged();
   }
 
   return response.json();
@@ -313,5 +345,17 @@ export const api = {
   getTelegramStatus: (refresh = false) =>
     fetcher<any>(`/telegram/status${refresh ? '?refresh=true' : ''}`),
   registerTelegramWebhook: () =>
-    fetcher<any>('/telegram/register-webhook', { method: 'POST' })
+    fetcher<any>('/telegram/register-webhook', { method: 'POST' }),
+
+  // Billing & usage metering
+  getBillingStatus: () => fetcher<any>('/billing/status'),
+  requestPlacementPass: (data: {
+    tier: 'micro_49' | 'season_149' | 'quarter_349';
+    utr?: string;
+    contact?: string;
+  }) =>
+    fetcher<any>('/billing/request-pass', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };

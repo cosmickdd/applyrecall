@@ -7,7 +7,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 from app.config import settings
 from app.database import init_db
-from app.routers import auth, profile, answers, applications, reminders, dashboard, telegram_router, contacts, outreach
+from app.routers import auth, profile, answers, applications, reminders, dashboard, telegram_router, contacts, outreach, billing
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
@@ -74,6 +74,7 @@ app.include_router(contacts.router, prefix="/api")
 app.include_router(outreach.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(telegram_router.router, prefix="/api")
+app.include_router(billing.router, prefix="/api")
 
 @app.get("/")
 async def root():

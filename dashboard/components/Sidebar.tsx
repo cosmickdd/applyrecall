@@ -16,7 +16,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api, COUNTS_CHANGED_EVENT } from '@/lib/api';
+import { api, COUNTS_CHANGED_EVENT, USAGE_CHANGED_EVENT, openUpgradeModal } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
 const mainNavItems = [
@@ -42,9 +42,11 @@ export default function Sidebar() {
     const refresh = () => api.getSummary().then(setSummary).catch(() => {});
     refresh();
     window.addEventListener(COUNTS_CHANGED_EVENT, refresh);
+    window.addEventListener(USAGE_CHANGED_EVENT, refresh);
     window.addEventListener('focus', refresh);
     return () => {
       window.removeEventListener(COUNTS_CHANGED_EVENT, refresh);
+      window.removeEventListener(USAGE_CHANGED_EVENT, refresh);
       window.removeEventListener('focus', refresh);
     };
   }, [pathname]);
@@ -180,7 +182,43 @@ export default function Sidebar() {
               {summary?.telegram_connected ? 'Connected' : 'Not linked'}
             </span>
           </div>
+
+          {summary && (
+            <div className="flex items-center justify-between text-[11.5px] pt-1 border-t border-edge-default/60">
+              <div className="flex items-center gap-2 text-ink-secondary group-hover:text-ink-primary font-medium">
+                <Sparkles className="w-3.5 h-3.5 text-brand-blue" strokeWidth={2} />
+                <span>AI Credits</span>
+              </div>
+              <span
+                className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
+                  summary.plan === 'pro'
+                    ? 'bg-brand-light text-brand-blue'
+                    : (summary.ai_credits_remaining ?? 10) <= 2
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-white text-ink-secondary border border-edge-default'
+                }`}
+              >
+                {summary.plan === 'pro'
+                  ? 'Pro'
+                  : `${summary.ai_credits_remaining ?? 10}/${summary.ai_credits_limit ?? 10}`}
+              </span>
+            </div>
+          )}
         </Link>
+
+        {summary && summary.plan !== 'pro' && (
+          <button
+            type="button"
+            onClick={() => openUpgradeModal()}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-[14px] bg-brand-light hover:bg-brand-blue hover:text-white border border-blue-200/80 text-[11.5px] font-semibold text-brand-blue transition-colors"
+          >
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Unlock Placement Pass</span>
+            </span>
+            <span className="text-[10.5px] opacity-85">₹149 UPI</span>
+          </button>
+        )}
 
         <a
           href="https://t.me/APPLYRECALLBOT"

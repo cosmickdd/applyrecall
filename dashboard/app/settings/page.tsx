@@ -16,7 +16,7 @@ import {
   ExternalLink,
   Sparkles
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, USAGE_CHANGED_EVENT, openUpgradeModal } from '@/lib/api';
 
 const TELEGRAM_BOT_USERNAME = 'APPLYRECALLBOT';
 const TELEGRAM_BOT_URL = `https://t.me/${TELEGRAM_BOT_USERNAME}`;
@@ -30,18 +30,21 @@ export default function SettingsPage() {
   const [tgError, setTgError] = useState<string | null>(null);
   const [tgConnected, setTgConnected] = useState<boolean | null>(null);
   const [tgBotInfo, setTgBotInfo] = useState<{ bot_username?: string; webhook_ok?: boolean } | null>(null);
+  const [billing, setBilling] = useState<any>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [exportError, setExportError] = useState<string | null>(null);
 
   const refreshTelegramState = async () => {
     try {
-      const [summary, botStatus] = await Promise.all([
+      const [summary, botStatus, billingStatus] = await Promise.all([
         api.getSummary().catch(() => null),
         api.getTelegramStatus().catch(() => null),
+        api.getBillingStatus().catch(() => null),
       ]);
       if (summary) setTgConnected(Boolean(summary.telegram_connected));
       if (botStatus) setTgBotInfo(botStatus);
+      if (billingStatus) setBilling(billingStatus);
     } catch {
       // ignore initial status fetch errors
     }
@@ -49,6 +52,8 @@ export default function SettingsPage() {
 
   useEffect(() => {
     refreshTelegramState();
+    window.addEventListener(USAGE_CHANGED_EVENT, refreshTelegramState);
+    return () => window.removeEventListener(USAGE_CHANGED_EVENT, refreshTelegramState);
   }, []);
 
   const generateExtensionCode = async () => {
@@ -313,6 +318,96 @@ export default function SettingsPage() {
             </div>
           </section>
         </div>
+
+        {/* Plan & AI Credits */}
+        {billing && (
+          <section className="bg-brand-surface p-6 rounded-card border border-edge-default shadow-subtle space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-edge-default">
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="w-5 h-5 text-brand-blue" />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-bold text-ink-primary">Plan &amp; AI Credits</h2>
+                    <span
+                      className={`px-2.5 py-0.5 text-[11px] font-bold rounded-full ${
+                        billing.is_pro
+                          ? 'bg-emerald-50 text-status-success border border-emerald-200'
+                          : 'bg-brand-light text-brand-blue border border-blue-200'
+                      }`}
+                    >
+                      {billing.is_pro ? 'Placement Pass (Pro)' : 'Free Forever + Trial AI'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-muted">
+                    Exact saved answer recall &amp; basic form autofill are always unlimited. Credits meter Gemini-generated tailoring, outreach &amp; prep.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openUpgradeModal()}
+                className="px-4 py-2 text-xs font-semibold bg-brand-blue text-white rounded-btn hover:bg-brand-deep shadow-subtle shrink-0"
+              >
+                {billing.is_pro ? 'View Pass Details' : 'Unlock Placement Pass (₹149 UPI)'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-4 rounded-btn bg-brand-soft border border-edge-default space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-ink-secondary">Gemini AI Credits</span>
+                  <span className="text-ink-primary tabular-nums">
+                    {billing.is_pro
+                      ? 'Unlimited'
+                      : `${billing.ai_credits_remaining ?? 0} of ${billing.ai_credits_limit ?? 10} remaining`}
+                  </span>
+                </div>
+                {!billing.is_pro && (
+                  <div className="h-2 rounded-full bg-white border border-edge-default overflow-hidden">
+                    <div
+                      className="h-full bg-brand-blue transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((billing.ai_credits_used || 0) / Math.max(1, billing.ai_credits_limit || 10)) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-btn bg-brand-soft border border-edge-default space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-ink-secondary">AI Resume-to-Vault Imports</span>
+                  <span className="text-ink-primary tabular-nums">
+                    {billing.is_pro
+                      ? 'Unlimited'
+                      : `${billing.resume_imports_remaining ?? 0} of ${billing.resume_imports_limit ?? 1} remaining`}
+                  </span>
+                </div>
+                {!billing.is_pro && (
+                  <div className="h-2 rounded-full bg-white border border-edge-default overflow-hidden">
+                    <div
+                      className="h-full bg-brand-blue transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((billing.resume_imports_used || 0) / Math.max(1, billing.resume_imports_limit || 1)) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Data Privacy & Export */}
         <section className="bg-brand-surface p-6 rounded-card border border-edge-default shadow-subtle space-y-4">

@@ -328,6 +328,10 @@ class DashboardSummaryResponse(BaseModel):
     extension_connected: bool
     outreach_scheduled: int = 0
     contacts_count: int = 0
+    plan: str = "free"
+    ai_credits_used: int = 0
+    ai_credits_limit: Optional[int] = 10
+    ai_credits_remaining: Optional[int] = 10
 
 
 class StarterAnswerItem(BaseModel):
@@ -410,3 +414,42 @@ class InterviewPrepResponse(BaseModel):
     ai_generated: bool = False
     model: str = "rule-based"
     telegram_sent: bool = False
+
+
+class UsageEventResponse(BaseModel):
+    id: str
+    feature: str
+    ai_generated: bool = False
+    model: Optional[str] = None
+    credits_charged: int = 0
+    created_at: Optional[str] = None
+
+
+class BillingStatusResponse(BaseModel):
+    plan: str
+    is_pro: bool
+    plan_expires_at: Optional[str] = None
+    ai_credits_used: int
+    ai_credits_limit: Optional[int] = None
+    ai_credits_remaining: Optional[int] = None
+    ai_credits_reset_at: Optional[str] = None
+    resume_imports_used: int
+    resume_imports_limit: Optional[int] = None
+    resume_imports_remaining: Optional[int] = None
+    upi_id: Optional[str] = None
+    upi_merchant_name: str = "ApplyRecall"
+    support_whatsapp: Optional[str] = None
+    recent_usage: List[UsageEventResponse] = Field(default_factory=list)
+
+
+class PassRequestPayload(BaseModel):
+    tier: str = Field(..., pattern="^(micro_49|season_149|quarter_349)$")
+    utr: Optional[str] = None
+    contact: Optional[str] = None
+
+
+class PassRequestResponse(BaseModel):
+    submitted: bool
+    tier: str
+    amount_inr: int
+    message: str
