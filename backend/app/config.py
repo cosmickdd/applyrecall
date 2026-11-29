@@ -111,9 +111,15 @@ class Settings:
 
     @property
     def effective_telegram_webhook_url(self) -> str:
-        """Resolves public HTTPS webhook URL for Telegram Bot API registration."""
-        if self.TELEGRAM_WEBHOOK_URL and self.TELEGRAM_WEBHOOK_URL.startswith("https://"):
-            return self.TELEGRAM_WEBHOOK_URL.strip()
+        """Resolves and normalizes the public HTTPS /api/telegram/webhook URL."""
+        raw = (self.TELEGRAM_WEBHOOK_URL or "").strip()
+        if raw.startswith("https://"):
+            cleaned = raw.rstrip("/")
+            if cleaned.endswith("/api/telegram/webhook"):
+                return cleaned
+            if cleaned.endswith("/telegram/webhook"):
+                return cleaned[: -len("/telegram/webhook")] + "/api/telegram/webhook"
+            return f"{cleaned}/api/telegram/webhook"
         for base in (self.RENDER_EXTERNAL_URL, self.API_URL):
             if base and base.startswith("https://"):
                 return f"{base.rstrip('/')}/api/telegram/webhook"

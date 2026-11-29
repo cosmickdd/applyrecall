@@ -211,6 +211,10 @@ def test_health_and_config_webhook_defaults(monkeypatch):
         m.setattr(settings, "TELEGRAM_BOT_TOKEN", "12345:abc-secret-token")
 
         assert settings.effective_telegram_webhook_url == "https://applyrecall.onrender.com/api/telegram/webhook"
+        m.setattr(settings, "TELEGRAM_WEBHOOK_URL", "https://applyrecall.onrender.com/")
+        assert settings.effective_telegram_webhook_url == "https://applyrecall.onrender.com/api/telegram/webhook"
+        m.setattr(settings, "TELEGRAM_WEBHOOK_URL", "https://applyrecall.onrender.com/telegram/webhook")
+        assert settings.effective_telegram_webhook_url == "https://applyrecall.onrender.com/api/telegram/webhook"
         derived = settings.effective_telegram_webhook_secret
         assert len(derived) == 48
         assert derived == settings.effective_telegram_webhook_secret
