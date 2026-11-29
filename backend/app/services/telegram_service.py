@@ -21,7 +21,19 @@ _TG_RUNTIME: Dict[str, Any] = {
     "last_error": None,
     "checked_at": None,
     "bot_username": None,
+    "last_webhook_at": None,
+    "last_webhook_status": None,
+    "last_webhook_detail": None,
+    "last_send_ok": None,
+    "last_send_detail": None,
 }
+
+
+def record_webhook_event(status: str, detail: Optional[str] = None) -> None:
+    """Tracks the most recent incoming /api/telegram/webhook execution outcome."""
+    _TG_RUNTIME["last_webhook_at"] = now_iso()
+    _TG_RUNTIME["last_webhook_status"] = status
+    _TG_RUNTIME["last_webhook_detail"] = (detail or "")[:180] or None
 
 
 def status_snapshot() -> Dict[str, Any]:
@@ -38,7 +50,34 @@ def status_snapshot() -> Dict[str, Any]:
         "pending_update_count": _TG_RUNTIME["pending_update_count"],
         "last_error": _TG_RUNTIME["last_error"],
         "checked_at": _TG_RUNTIME["checked_at"],
+        "last_webhook_at": _TG_RUNTIME["last_webhook_at"],
+        "last_webhook_status": _TG_RUNTIME["last_webhook_status"],
+        "last_webhook_detail": _TG_RUNTIME["last_webhook_detail"],
+        "last_send_ok": _TG_RUNTIME["last_send_ok"],
+        "last_send_detail": _TG_RUNTIME["last_send_detail"],
     }
+
+
+async def refresh_webhook_info() -> Dict[str, Any]:
+    """Fetches live Telegram getWebhookInfo (non-secret) for diagnostics."""
+    token = settings.TELEGRAM_BOT_TOKEN
+    if not token:
+        return status_snapshot()
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{TELEGRAM_API_BASE}{token}/getWebhookInfo")
+            data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+            if resp.status_code == 200 and data.get("ok"):
+                res = data.get("result") or {}
+                _TG_RUNTIME["webhook_url"] = str(res.get("url") or "") or None
+                _TG_RUNTIME["pending_update_count"] = int(res.get("pending_update_count") or 0)
+                _TG_RUNTIME["last_error"] = res.get("last_error_message")
+                _TG_RUNTIME["webhook_ok"] = bool(_TG_RUNTIME["webhook_url"]) and not bool(_TG_RUNTIME["last_error"])
+                _TG_RUNTIME["checked_at"] = now_iso()
+    except Exception as exc:
+        _TG_RUNTIME["last_error"] = f"getWebhookInfo: {type(exc).__name__}"
+        _TG_RUNTIME["checked_at"] = now_iso()
+    return status_snapshot()
 
 
 async def ensure_telegram_webhook(force: bool = False) -> Dict[str, Any]:
@@ -126,6 +165,12 @@ class TelegramSendResult(tuple):
         return instance
 
 
+def _record_send(success: bool, detail: str, *, retryable: bool = False, message_id: Optional[int] = None) -> TelegramSendResult:
+    _TG_RUNTIME["last_send_ok"] = success
+    _TG_RUNTIME["last_send_detail"] = detail[:180]
+    return TelegramSendResult(success, detail, retryable=retryable, message_id=message_id)
+
+
 async def send_telegram_message(
     chat_id: str,
     text: str,
@@ -139,10 +184,10 @@ async def send_telegram_message(
     Correctly classifies errors into retryable (429, 5xx, timeout) vs non-retryable (400, 401, 403).
     """
     if not settings.TELEGRAM_BOT_TOKEN:
-        return TelegramSendResult(False, "TELEGRAM_BOT_TOKEN is not configured on the server.", retryable=False)
+        return _record_send(False, "TELEGRAM_BOT_TOKEN is not configured on the server.", retryable=False)
 
     if not chat_id or not str(chat_id).strip():
-        return TelegramSendResult(False, "Missing recipient chat_id.", retryable=False)
+        return _record_send(False, "Missing recipient chat_id.", retryable=False)
         
     url = f"{TELEGRAM_API_BASE}{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = {
@@ -160,7 +205,7 @@ async def send_telegram_message(
             
             if resp.status_code == 200 and data.get("ok") is True:
                 msg_id = data.get("result", {}).get("message_id")
-                return TelegramSendResult(True, "Message delivered successfully.", retryable=False, message_id=msg_id)
+                return _record_send(True, "Message delivered successfully.", retryable=False, message_id=msg_id)
             
             error_desc = data.get("description", f"Telegram API error {resp.status_code}")
 
@@ -184,18 +229,18 @@ async def send_telegram_message(
                 )
                 if retry_resp.status_code == 200 and retry_data.get("ok") is True:
                     msg_id = retry_data.get("result", {}).get("message_id")
-                    return TelegramSendResult(True, "Message delivered as plain text.", retryable=False, message_id=msg_id)
+                    return _record_send(True, "Message delivered as plain text.", retryable=False, message_id=msg_id)
             
             # Rate limited or server errors are retryable
             if resp.status_code == 429 or resp.status_code in (500, 502, 503, 504):
-                return TelegramSendResult(False, f"Telegram API error {resp.status_code}: {error_desc}", retryable=True)
+                return _record_send(False, f"Telegram API error {resp.status_code}: {error_desc}", retryable=True)
                 
             # Client errors (400 bad request, 401 unauthorized, 403 bot blocked) are NOT retryable
-            return TelegramSendResult(False, f"Telegram API error {resp.status_code}: {error_desc}", retryable=False)
+            return _record_send(False, f"Telegram API error {resp.status_code}: {error_desc}", retryable=False)
     except (httpx.TimeoutException, httpx.NetworkError, httpx.ConnectError) as e:
-        return TelegramSendResult(False, f"Telegram network error: {str(e)}", retryable=True)
+        return _record_send(False, f"Telegram network error: {str(e)}", retryable=True)
     except Exception as e:
-        return TelegramSendResult(False, f"Telegram unexpected error: {str(e)}", retryable=False)
+        return _record_send(False, f"Telegram unexpected error: {str(e)}", retryable=False)
 
 async def get_user_by_chat_id(conn, chat_id: str) -> Optional[str]:
     cursor = await conn.execute(

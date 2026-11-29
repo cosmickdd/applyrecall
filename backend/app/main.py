@@ -85,12 +85,17 @@ async def root():
     }
 
 @app.get("/health")
-async def health_check():
+async def health_check(live: bool = False):
     from app.services import ai, telegram_service
+    tg = (
+        await telegram_service.refresh_webhook_info()
+        if live
+        else telegram_service.status_snapshot()
+    )
     return {
         "status": "healthy",
         "gemini": ai.status_snapshot(),
-        "telegram": telegram_service.status_snapshot(),
+        "telegram": tg,
     }
 
 

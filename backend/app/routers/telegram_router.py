@@ -3,13 +3,14 @@ import logging
 from fastapi import APIRouter, Depends, Request, HTTPException, Header
 from typing import Dict, Any, Optional
 from app.config import settings
-from app.database import get_db, now_iso, db_transaction
+from app.database import get_db, get_db_context, now_iso, db_transaction
 from app.routers.auth import get_current_user_id
 from app.services.telegram_service import (
     answer_callback_query,
     ensure_telegram_webhook,
     handle_telegram_callback,
     handle_telegram_text,
+    record_webhook_event,
     send_telegram_message,
     status_snapshot,
 )
@@ -18,32 +19,11 @@ logger = logging.getLogger("applyrecall.telegram_router")
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 
 
-@router.post("/webhook")
-async def telegram_webhook(
-    request: Request,
-    x_telegram_bot_api_secret_token: Optional[str] = Header(None, alias="X-Telegram-Bot-Api-Secret-Token"),
-    conn=Depends(get_db),
-):
-    """
-    Receives webhook updates from Telegram Bot API with constant-time secret verification
-    and transactional idempotency lifecycle (received -> processing -> processed / failed).
-    """
-    # 1. Webhook secret verification (Mandatory in production)
-    expected_secret = settings.effective_telegram_webhook_secret
-    if settings.is_production and not expected_secret:
-        raise HTTPException(status_code=500, detail="TELEGRAM_WEBHOOK_SECRET must be configured in production.")
-
-    if expected_secret:
-        if not x_telegram_bot_api_secret_token or not hmac.compare_digest(
-            x_telegram_bot_api_secret_token, expected_secret
-        ):
-            raise HTTPException(status_code=403, detail="Invalid or missing webhook secret token.")
-
-    data = await request.json()
-    update_id = data.get("update_id")
-
-    # 2. Idempotency Check & Transactional Lifecycle
-    if update_id is not None:
+async def _claim_update(conn, update_id: Optional[int]) -> Optional[str]:
+    """Marks update processing; returns 'duplicate' or 'in_progress' if already handled."""
+    if update_id is None:
+        return None
+    try:
         cursor = await conn.execute(
             "SELECT update_id, status FROM telegram_processed_updates WHERE update_id = ?",
             (update_id,),
@@ -52,11 +32,10 @@ async def telegram_webhook(
         if existing:
             st = existing["status"] if isinstance(existing, dict) or hasattr(existing, "__getitem__") else existing[1]
             if st == "processed":
-                return {"status": "duplicate_ignored", "update_id": update_id}
-            elif st == "processing":
-                return {"status": "in_progress", "update_id": update_id}
+                return "duplicate"
+            if st == "processing":
+                return "in_progress"
 
-        # Mark update as processing atomically
         now = now_iso()
         async with db_transaction(conn):
             await conn.execute(
@@ -64,79 +43,112 @@ async def telegram_webhook(
                 " ON CONFLICT(update_id) DO UPDATE SET status = 'processing';",
                 (update_id, now),
             )
+    except Exception as exc:
+        logger.warning("Idempotency claim skipped for update=%s: %s", update_id, exc)
+        record_webhook_event("idempotency_warn", f"{type(exc).__name__}: {exc}")
+    return None
 
-    # Inline keyboard buttons on follow-up reminders (draft / sent / snooze)
-    callback = data.get("callback_query")
-    if callback:
-        callback_id = str(callback.get("id") or "")
-        callback_chat = str((callback.get("message") or {}).get("chat", {}).get("id") or "")
-        callback_data = str(callback.get("data") or "")
-        try:
-            reply = await handle_telegram_callback(conn, callback_chat, callback_data)
-            await answer_callback_query(callback_id)
-            if callback_chat:
-                send_res = await send_telegram_message(callback_chat, reply)
-                if not send_res.success:
-                    logger.warning("Telegram callback send failed chat=%s detail=%s", callback_chat, send_res.detail)
-            if update_id is not None:
-                async with db_transaction(conn):
-                    await conn.execute(
-                        "UPDATE telegram_processed_updates SET status = 'processed', processed_at = ? WHERE update_id = ?",
-                        (now_iso(), update_id),
-                    )
-        except Exception as e:
-            logger.error(f"Error handling Telegram callback {callback_data}: {e}", exc_info=True)
-            if update_id is not None:
-                async with db_transaction(conn):
-                    await conn.execute(
-                        "UPDATE telegram_processed_updates SET status = 'failed' WHERE update_id = ?",
-                        (update_id,),
-                    )
-        return {"status": "ok"}
 
-    message = data.get("message") or data.get("edited_message")
-    if not message:
-        if update_id is not None:
-            async with db_transaction(conn):
+async def _mark_update(conn, update_id: Optional[int], status: str) -> None:
+    if update_id is None:
+        return
+    try:
+        async with db_transaction(conn):
+            if status == "processed":
                 await conn.execute(
                     "UPDATE telegram_processed_updates SET status = 'processed', processed_at = ? WHERE update_id = ?",
                     (now_iso(), update_id),
                 )
-        return {"status": "ignored"}
+            else:
+                await conn.execute(
+                    "UPDATE telegram_processed_updates SET status = 'failed' WHERE update_id = ?",
+                    (update_id,),
+                )
+    except Exception as exc:
+        logger.warning("Idempotency mark skipped for update=%s: %s", update_id, exc)
 
-    chat = message.get("chat", {})
-    chat_id = str(chat["id"]) if chat.get("id") is not None else ""
-    text = (message.get("text") or message.get("caption") or "").strip()
 
-    if chat_id and text:
-        try:
-            reply = await handle_telegram_text(conn, chat_id, text)
-            send_res = await send_telegram_message(chat_id, reply)
-            if not send_res.success:
-                logger.warning("Telegram reply failed chat=%s detail=%s", chat_id, send_res.detail)
+@router.post("/webhook")
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: Optional[str] = Header(None, alias="X-Telegram-Bot-Api-Secret-Token"),
+):
+    """
+    Receives webhook updates from Telegram Bot API with constant-time secret verification
+    and transactional idempotency lifecycle (received -> processing -> processed / failed).
+    """
+    # 1. Webhook secret verification BEFORE touching the database
+    expected_secret = settings.effective_telegram_webhook_secret
+    if settings.is_production and not expected_secret:
+        record_webhook_event("500", "missing_webhook_secret")
+        raise HTTPException(status_code=500, detail="TELEGRAM_WEBHOOK_SECRET must be configured in production.")
 
-            # Mark update permanently processed upon successful completion
-            if update_id is not None:
-                async with db_transaction(conn):
-                    await conn.execute(
-                        "UPDATE telegram_processed_updates SET status = 'processed', processed_at = ? WHERE update_id = ?",
-                        (now_iso(), update_id),
-                    )
-        except Exception as e:
-            logger.error(f"Error processing Telegram update {update_id}: {e}", exc_info=True)
-            if update_id is not None:
-                async with db_transaction(conn):
-                    await conn.execute(
-                        "UPDATE telegram_processed_updates SET status = 'failed' WHERE update_id = ?",
-                        (update_id,),
-                    )
-            raise HTTPException(status_code=500, detail="Failed to process Telegram update.")
-    elif update_id is not None:
-        async with db_transaction(conn):
-            await conn.execute(
-                "UPDATE telegram_processed_updates SET status = 'processed', processed_at = ? WHERE update_id = ?",
-                (now_iso(), update_id),
-            )
+    if expected_secret:
+        if not x_telegram_bot_api_secret_token or not hmac.compare_digest(
+            x_telegram_bot_api_secret_token, expected_secret
+        ):
+            record_webhook_event("403", "secret_mismatch")
+            raise HTTPException(status_code=403, detail="Invalid or missing webhook secret token.")
+
+    data = await request.json()
+    update_id = data.get("update_id")
+
+    async with get_db_context() as conn:
+        claim_state = await _claim_update(conn, update_id)
+        if claim_state == "duplicate":
+            return {"status": "duplicate_ignored", "update_id": update_id}
+        if claim_state == "in_progress":
+            return {"status": "in_progress", "update_id": update_id}
+
+        # Inline keyboard buttons on follow-up reminders (draft / sent / snooze)
+        callback = data.get("callback_query")
+        if callback:
+            callback_id = str(callback.get("id") or "")
+            callback_chat = str((callback.get("message") or {}).get("chat", {}).get("id") or "")
+            callback_data = str(callback.get("data") or "")
+            try:
+                reply = await handle_telegram_callback(conn, callback_chat, callback_data)
+                await answer_callback_query(callback_id)
+                if callback_chat:
+                    send_res = await send_telegram_message(callback_chat, reply)
+                    if not send_res.success:
+                        logger.warning("Telegram callback send failed chat=%s detail=%s", callback_chat, send_res.detail)
+                        record_webhook_event("send_failed", send_res.detail)
+                    else:
+                        record_webhook_event("ok", "callback")
+                await _mark_update(conn, update_id, "processed")
+            except Exception as e:
+                logger.error(f"Error handling Telegram callback {callback_data}: {e}", exc_info=True)
+                record_webhook_event("500", f"{type(e).__name__}: {e}")
+                await _mark_update(conn, update_id, "failed")
+            return {"status": "ok"}
+
+        message = data.get("message") or data.get("edited_message")
+        if not message:
+            await _mark_update(conn, update_id, "processed")
+            return {"status": "ignored"}
+
+        chat = message.get("chat", {})
+        chat_id = str(chat["id"]) if chat.get("id") is not None else ""
+        text = (message.get("text") or message.get("caption") or "").strip()
+
+        if chat_id and text:
+            try:
+                reply = await handle_telegram_text(conn, chat_id, text)
+                send_res = await send_telegram_message(chat_id, reply)
+                if not send_res.success:
+                    logger.warning("Telegram reply failed chat=%s detail=%s", chat_id, send_res.detail)
+                    record_webhook_event("send_failed", send_res.detail)
+                else:
+                    record_webhook_event("ok", f"replied:{text[:24]}")
+                await _mark_update(conn, update_id, "processed")
+            except Exception as e:
+                logger.error(f"Error processing Telegram update {update_id}: {e}", exc_info=True)
+                record_webhook_event("500", f"{type(e).__name__}: {e}")
+                await _mark_update(conn, update_id, "failed")
+                raise HTTPException(status_code=500, detail="Failed to process Telegram update.")
+        else:
+            await _mark_update(conn, update_id, "processed")
 
     return {"status": "ok"}
 
