@@ -727,3 +727,129 @@ def parse_resume(text: str) -> Dict[str, str]:
         fields["summary"] = summary
 
     return {key: value for key, value in fields.items() if value and key in FIELD_ORDER}
+
+
+def _build_deterministic_starter_answers(
+    fields: Dict[str, str],
+    experiences: List[Dict[str, Any]],
+    projects: List[Dict[str, Any]],
+) -> List[Dict[str, str]]:
+    """Builds fact-only starter Answer Library entries when Gemini is unavailable."""
+    starters: List[Dict[str, str]] = []
+    name = " ".join(part for part in (fields.get("first_name"), fields.get("last_name")) if part).strip()
+    college = fields.get("college", "")
+    degree = fields.get("degree", "")
+    branch = fields.get("branch", "")
+    grad = fields.get("graduation_year", "")
+    summary = fields.get("summary", "")
+
+    intro_parts: List[str] = []
+    if name:
+        intro_parts.append(f"I'm {name}")
+    if degree or branch or college:
+        edu = " ".join(p for p in (degree, f"in {branch}" if branch else "") if p).strip()
+        where = f"from {college}" if college else ""
+        class_of = f"(Class of {grad})" if grad else ""
+        edu_line = " ".join(p for p in (edu, where, class_of) if p).strip()
+        if edu_line:
+            intro_parts.append(f"studying {edu_line}" if not intro_parts else f", {edu_line}")
+    intro_sentence = "".join(intro_parts).strip()
+    if summary:
+        intro_text = f"{intro_sentence}. {summary}".strip(". ").strip() + "."
+    elif intro_sentence:
+        intro_text = intro_sentence + "."
+    else:
+        intro_text = ""
+    if len(intro_text) >= 20:
+        starters.append(
+            {
+                "question": "Tell me about yourself",
+                "answer": intro_text[:1500],
+                "tags": "intro,resume-starter",
+            }
+        )
+
+    if projects:
+        top = projects[0]
+        tech = f" using {top['technologies']}" if top.get("technologies") else ""
+        desc = (top.get("description") or "").strip()
+        body = f"One project I built is {top['name']}{tech}."
+        if desc:
+            body = f"{body} {desc}"
+        starters.append(
+            {
+                "question": "Tell me about a technical project you built and are proud of",
+                "answer": body[:1500],
+                "tags": "projects,resume-starter",
+            }
+        )
+
+    if experiences:
+        exp = experiences[0]
+        desc = (exp.get("description") or "").strip()
+        body = f"In my role as {exp['position']} at {exp['company']}"
+        body = f"{body}: {desc}" if desc else f"{body}, I contributed to engineering deliverables across the team."
+        starters.append(
+            {
+                "question": "Tell me about your relevant work or internship experience",
+                "answer": body[:1500],
+                "tags": "experience,resume-starter",
+            }
+        )
+
+    return starters
+
+
+async def parse_resume_with_ai_fallback(text: str) -> Dict[str, Any]:
+    """Combines deterministic regex parsing with Gemini extraction + starter answers.
+
+    Regex stays the anchor for exact tokens (email, links, graduation year), while Gemini
+    elevates multi-column layouts, work experiences, projects, and starter answers.
+    """
+    from app.services import ai
+
+    regex_fields = parse_resume(text)
+    regex_extras = parse_resume_extras(text)
+
+    ai_result = await ai.extract_resume_with_ai(text) if ai.is_configured() else None
+
+    if not ai_result:
+        starters = _build_deterministic_starter_answers(
+            regex_fields, regex_extras["experiences"], regex_extras["projects"]
+        )
+        return {
+            "fields": regex_fields,
+            "detected_fields": len(regex_fields),
+            "experiences": regex_extras["experiences"],
+            "projects": regex_extras["projects"],
+            "starter_answers": starters,
+            "ai_enhanced": False,
+            "model": "rule-based",
+        }
+
+    ai_fields: Dict[str, str] = ai_result.get("fields") or {}
+    merged: Dict[str, str] = {}
+    regex_preferred = {"email", "phone", "graduation_year", "linkedin_url", "github_url", "portfolio_url"}
+    for key in FIELD_ORDER:
+        if key in regex_preferred:
+            val = regex_fields.get(key) or ai_fields.get(key) or ""
+        else:
+            val = ai_fields.get(key) or regex_fields.get(key) or ""
+        if val:
+            merged[key] = val
+
+    experiences = ai_result.get("experiences") or regex_extras["experiences"]
+    projects = ai_result.get("projects") or regex_extras["projects"]
+    starter_answers = ai_result.get("starter_answers") or _build_deterministic_starter_answers(
+        merged, experiences, projects
+    )
+
+    return {
+        "fields": merged,
+        "detected_fields": len(merged),
+        "experiences": experiences[:10],
+        "projects": projects[:10],
+        "starter_answers": starter_answers[:5],
+        "ai_enhanced": True,
+        "model": ai_result.get("model") or "gemini",
+    }

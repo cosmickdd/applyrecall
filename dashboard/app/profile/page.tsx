@@ -15,7 +15,9 @@ import {
   Trash2,
   AlertCircle,
   FileText,
-  Upload
+  Upload,
+  Sparkles,
+  BookOpen
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
@@ -44,12 +46,20 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // Resume autofill (prefills the form from an uploaded resume)
+  // Resume autofill (prefills & onboards Profile + Experiences + Projects + Starter Answers)
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [autofilling, setAutofilling] = useState(false);
+  const [savingVault, setSavingVault] = useState(false);
   const [overwriteExisting, setOverwriteExisting] = useState(false);
   const [resumeMessage, setResumeMessage] = useState<string | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [vaultPreview, setVaultPreview] = useState<{
+    fields: Record<string, string>;
+    experiences: any[];
+    projects: any[];
+    starterAnswers: { question: string; answer: string; tags?: string; selected: boolean }[];
+    aiEnhanced: boolean;
+  } | null>(null);
 
   // Forms for adding exp / project
   const [showAddExp, setShowAddExp] = useState(false);
@@ -98,6 +108,7 @@ export default function ProfilePage() {
       setAutofilling(true);
       setResumeError(null);
       setResumeMessage(null);
+      setVaultPreview(null);
 
       const formData = new FormData();
       formData.append('file', resumeFile);
@@ -105,91 +116,64 @@ export default function ProfilePage() {
       const fields: Record<string, string> = res?.fields || {};
       const resumeExperiences: any[] = Array.isArray(res?.experiences) ? res.experiences : [];
       const resumeProjects: any[] = Array.isArray(res?.projects) ? res.projects : [];
+      const starterAnswersRaw: any[] = Array.isArray(res?.starter_answers) ? res.starter_answers : [];
 
-      const next: any = { ...(profile || {}) };
-      const filled: string[] = [];
-      Object.entries(fields).forEach(([key, value]) => {
-        if (!value) return;
-        const hasValue = String(next[key] ?? '').trim().length > 0;
-        if (overwriteExisting || !hasValue) {
-          next[key] = value;
-          filled.push(RESUME_FIELD_LABELS[key] || key);
-        }
+      setVaultPreview({
+        fields,
+        experiences: resumeExperiences,
+        projects: resumeProjects,
+        starterAnswers: starterAnswersRaw.map((a) => ({
+          question: String(a.question || ''),
+          answer: String(a.answer || ''),
+          tags: a.tags || 'resume-starter',
+          selected: true,
+        })),
+        aiEnhanced: Boolean(res?.ai_enhanced),
       });
-      setProfile(next);
-
-      // Work experience and projects live in their own tables, so save them as entries.
-      const existingRoles = new Set(
-        experiences.map(e => `${(e.company || '').toLowerCase().trim()}|${(e.position || '').toLowerCase().trim()}`)
-      );
-      const addedRoles: any[] = [];
-      for (const exp of resumeExperiences) {
-        const company = String(exp?.company || '').trim();
-        const position = String(exp?.position || '').trim();
-        if (!company || !position) continue;
-        const key = `${company.toLowerCase()}|${position.toLowerCase()}`;
-        if (existingRoles.has(key)) continue;
-        try {
-          const created = await api.addExperience({
-            company,
-            position,
-            description: exp?.description || null,
-            start_date: exp?.start_date || null,
-            end_date: exp?.end_date || null,
-            is_current: !!exp?.is_current,
-          });
-          existingRoles.add(key);
-          addedRoles.push(created);
-        } catch (err) {
-          console.error(err);
-        }
-      }
-      if (addedRoles.length > 0) setExperiences(prev => [...addedRoles, ...prev]);
-
-      const existingProjects = new Set(
-        projects.map(p => (p.name || '').toLowerCase().trim())
-      );
-      const addedProjects: any[] = [];
-      for (const proj of resumeProjects) {
-        const name = String(proj?.name || '').trim();
-        if (!name) continue;
-        const key = name.toLowerCase();
-        if (existingProjects.has(key)) continue;
-        try {
-          const created = await api.addProject({
-            name,
-            description: proj?.description || null,
-            project_url: proj?.project_url || null,
-            technologies: proj?.technologies || null,
-          });
-          existingProjects.add(key);
-          addedProjects.push(created);
-        } catch (err) {
-          console.error(err);
-        }
-      }
-      if (addedProjects.length > 0) setProjects(prev => [...addedProjects, ...prev]);
-
-      const addedParts: string[] = [];
-      if (addedRoles.length > 0) {
-        addedParts.push(`${addedRoles.length} work experience ${addedRoles.length === 1 ? 'entry' : 'entries'}`);
-      }
-      if (addedProjects.length > 0) {
-        addedParts.push(`${addedProjects.length} ${addedProjects.length === 1 ? 'project' : 'projects'}`);
-      }
-
-      if (filled.length === 0 && addedParts.length === 0) {
-        setResumeMessage('We read your resume, but every detail we found is already filled in. Tick "Overwrite existing values" to replace them.');
-      } else {
-        const parts: string[] = [];
-        if (addedParts.length > 0) parts.push(`added ${addedParts.join(' and ')}`);
-        if (filled.length > 0) parts.push(`filled ${filled.length} field${filled.length === 1 ? '' : 's'} (${filled.join(', ')})`);
-        setResumeMessage(`From your resume we ${parts.join(' and ')}. Review everything, then press Save Changes.`);
-      }
     } catch (e: any) {
       setResumeError(e?.message || 'Could not read that resume. Please try another file.');
     } finally {
       setAutofilling(false);
+    }
+  };
+
+  const handleSaveVaultPreview = async () => {
+    if (!vaultPreview || savingVault) return;
+    try {
+      setSavingVault(true);
+      setResumeError(null);
+      const selectedAnswers = vaultPreview.starterAnswers
+        .filter((a) => a.selected && a.question.trim() && a.answer.trim())
+        .map(({ question, answer, tags }) => ({ question, answer, tags }));
+
+      const res = await api.onboardResume({
+        fields: vaultPreview.fields,
+        overwrite: overwriteExisting,
+        experiences: vaultPreview.experiences,
+        projects: vaultPreview.projects,
+        starter_answers: selectedAnswers,
+      });
+
+      if (res?.profile) setProfile(res.profile);
+      if (Array.isArray(res?.experiences)) setExperiences(res.experiences);
+      if (Array.isArray(res?.projects)) setProjects(res.projects);
+
+      const summaryParts: string[] = [];
+      if (res?.fields_updated > 0) summaryParts.push(`${res.fields_updated} profile field${res.fields_updated === 1 ? '' : 's'}`);
+      if (res?.experiences_added > 0) summaryParts.push(`${res.experiences_added} work experience${res.experiences_added === 1 ? '' : 's'}`);
+      if (res?.projects_added > 0) summaryParts.push(`${res.projects_added} project${res.projects_added === 1 ? '' : 's'}`);
+      if (res?.answers_added > 0) summaryParts.push(`${res.answers_added} starter answer${res.answers_added === 1 ? '' : 's'} in Answer Library`);
+
+      setVaultPreview(null);
+      if (summaryParts.length === 0) {
+        setResumeMessage('Everything found in this resume is already saved in your vault.');
+      } else {
+        setResumeMessage(`Saved ${summaryParts.join(', ')} to your vault.`);
+      }
+    } catch (e: any) {
+      setResumeError(e?.message || 'Could not save your resume details right now. Please try again.');
+    } finally {
+      setSavingVault(false);
     }
   };
 
@@ -362,6 +346,111 @@ export default function ProfilePage() {
             <div className="p-2.5 rounded-btn bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-start gap-1.5">
               <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>{resumeMessage}</span>
+            </div>
+          )}
+
+          {vaultPreview && (
+            <div className="mt-4 p-5 rounded-card border border-brand-blue/25 bg-brand-light/40 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-brand-blue" />
+                  <h3 className="text-sm font-bold text-ink-primary">
+                    Review Resume Extraction
+                  </h3>
+                  {vaultPreview.aiEnhanced && (
+                    <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-brand-blue text-white">
+                      AI Enhanced
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVaultPreview(null)}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-full border border-edge-default bg-white text-ink-secondary hover:text-ink-primary"
+                  >
+                    Dismiss
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveVaultPreview}
+                    disabled={savingVault}
+                    className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-full bg-brand-blue text-white hover:bg-brand-deep transition-colors disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{savingVault ? 'Saving...' : 'Save All to My Vault'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-white border border-edge-default">
+                  <span className="font-semibold text-ink-primary block">
+                    {Object.keys(vaultPreview.fields).length} Profile Fields
+                  </span>
+                  <span className="text-[11px] text-ink-muted truncate block mt-0.5">
+                    {Object.keys(vaultPreview.fields).map(k => RESUME_FIELD_LABELS[k] || k).slice(0, 4).join(', ') || 'None detected'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-edge-default">
+                  <span className="font-semibold text-ink-primary block">
+                    {vaultPreview.experiences.length} Experience{vaultPreview.experiences.length === 1 ? '' : 's'}
+                  </span>
+                  <span className="text-[11px] text-ink-muted truncate block mt-0.5">
+                    {vaultPreview.experiences.map(e => e.company).slice(0, 2).join(', ') || 'None detected'}
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-white border border-edge-default">
+                  <span className="font-semibold text-ink-primary block">
+                    {vaultPreview.projects.length} Project{vaultPreview.projects.length === 1 ? '' : 's'}
+                  </span>
+                  <span className="text-[11px] text-ink-muted truncate block mt-0.5">
+                    {vaultPreview.projects.map(p => p.name).slice(0, 2).join(', ') || 'None detected'}
+                  </span>
+                </div>
+              </div>
+
+              {vaultPreview.starterAnswers.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
+                    <BookOpen className="w-3.5 h-3.5 text-brand-blue" />
+                    <span>Starter Answers for Answer Library ({vaultPreview.starterAnswers.filter(a => a.selected).length} selected)</span>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {vaultPreview.starterAnswers.map((item, idx) => (
+                      <div key={idx} className="p-3 rounded-xl bg-white border border-edge-default space-y-1.5">
+                        <label className="flex items-center gap-2 text-xs font-semibold text-ink-primary cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={item.selected}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setVaultPreview(prev => prev ? {
+                                ...prev,
+                                starterAnswers: prev.starterAnswers.map((a, j) => j === idx ? { ...a, selected: checked } : a),
+                              } : null);
+                            }}
+                            className="accent-brand-blue"
+                          />
+                          <span>{item.question}</span>
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={item.answer}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setVaultPreview(prev => prev ? {
+                              ...prev,
+                              starterAnswers: prev.starterAnswers.map((a, j) => j === idx ? { ...a, answer: val } : a),
+                            } : null);
+                          }}
+                          className="w-full text-xs text-ink-secondary bg-brand-soft border border-edge-default rounded-lg p-2 focus:outline-none focus:border-brand-blue"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>

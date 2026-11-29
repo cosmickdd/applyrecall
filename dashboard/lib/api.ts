@@ -176,6 +176,10 @@ export const api = {
     method: 'POST',
     body: formData
   }),
+  onboardResume: (data: any) => fetcher<any>('/profile/resume-onboard', {
+    method: 'POST',
+    body: JSON.stringify(data)
+  }),
   exportData: () => fetcher<any>('/profile/export'),
 
   // Reminders

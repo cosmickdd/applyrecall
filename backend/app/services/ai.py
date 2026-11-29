@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import urllib.parse
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -204,23 +204,109 @@ def _build_prompt(
     )
 
 
-async def _call_gemini(model: str, prompt: str) -> Optional[Dict[str, str]]:
-    url = GEMINI_ENDPOINT.format(model=model)
-    payload = {
-        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.6,
-            "maxOutputTokens": 900,
-            "responseMimeType": "application/json",
-            "responseSchema": {
+EMAIL_RESPONSE_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "subject": {"type": "STRING"},
+        "body": {"type": "STRING"},
+    },
+    "required": ["subject", "body"],
+}
+
+RESUME_SYSTEM_INSTRUCTION = (
+    "You extract structured career profile data and starter job-application answers from a resume. "
+    "Use ONLY facts explicitly written in the resume text. NEVER invent companies, dates, GPAs, "
+    "job titles, URLs, degrees, metrics, or projects. Leave any unknown string field as ''. "
+    "For starter_answers, draft concise, genuine first-person answers (60-120 words each) strictly "
+    "grounded in the applicant's real experiences, projects, and education from the resume. "
+    "No emojis, no corporate buzzwords, no exclamation marks."
+)
+
+RESUME_RESPONSE_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "fields": {
+            "type": "OBJECT",
+            "properties": {
+                "first_name": {"type": "STRING"},
+                "last_name": {"type": "STRING"},
+                "email": {"type": "STRING"},
+                "phone": {"type": "STRING"},
+                "city": {"type": "STRING"},
+                "country": {"type": "STRING"},
+                "college": {"type": "STRING"},
+                "degree": {"type": "STRING"},
+                "branch": {"type": "STRING"},
+                "graduation_year": {"type": "STRING"},
+                "linkedin_url": {"type": "STRING"},
+                "github_url": {"type": "STRING"},
+                "portfolio_url": {"type": "STRING"},
+                "summary": {"type": "STRING"},
+            },
+        },
+        "experiences": {
+            "type": "ARRAY",
+            "items": {
                 "type": "OBJECT",
                 "properties": {
-                    "subject": {"type": "STRING"},
-                    "body": {"type": "STRING"},
+                    "company": {"type": "STRING"},
+                    "position": {"type": "STRING"},
+                    "start_date": {"type": "STRING"},
+                    "end_date": {"type": "STRING"},
+                    "is_current": {"type": "BOOLEAN"},
+                    "description": {"type": "STRING"},
                 },
-                "required": ["subject", "body"],
+                "required": ["company", "position"],
             },
+        },
+        "projects": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "technologies": {"type": "STRING"},
+                    "project_url": {"type": "STRING"},
+                    "description": {"type": "STRING"},
+                },
+                "required": ["name"],
+            },
+        },
+        "starter_answers": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "question": {"type": "STRING"},
+                    "answer": {"type": "STRING"},
+                    "tags": {"type": "STRING"},
+                },
+                "required": ["question", "answer"],
+            },
+        },
+    },
+    "required": ["fields", "experiences", "projects", "starter_answers"],
+}
+
+
+async def _call_gemini_raw(
+    model: str,
+    *,
+    system_instruction: str,
+    prompt: str,
+    response_schema: Dict[str, Any],
+    temperature: float,
+    max_output_tokens: int,
+) -> Optional[Dict[str, Any]]:
+    url = GEMINI_ENDPOINT.format(model=model)
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_instruction}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": temperature,
+            "maxOutputTokens": max_output_tokens,
+            "responseMimeType": "application/json",
+            "responseSchema": response_schema,
         },
     }
     async with httpx.AsyncClient(timeout=settings.GEMINI_TIMEOUT_SECONDS) as client:
@@ -252,11 +338,147 @@ async def _call_gemini(model: str, prompt: str) -> Optional[Dict[str, str]]:
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-z]*\n?|```$", "", raw, flags=re.IGNORECASE).strip()
     parsed = json.loads(raw)
-    subject = _normalise(parsed.get("subject"))
-    body = _normalise(parsed.get("body"))
-    if not subject or not body:
+    return parsed if isinstance(parsed, dict) else None
+
+
+async def generate_json(
+    *,
+    system_instruction: str,
+    prompt: str,
+    response_schema: Dict[str, Any],
+    temperature: float = 0.4,
+    max_output_tokens: int = 1200,
+) -> Optional[Tuple[Dict[str, Any], str]]:
+    """Shared Gemini JSON caller with automatic model fallback and error safety."""
+    if not is_configured():
         return None
-    return {"subject": subject[:200], "body": body[:6000]}
+    models = [settings.GEMINI_MODEL] + [m for m in FALLBACK_MODELS if m != settings.GEMINI_MODEL]
+    for model in models:
+        try:
+            parsed = await _call_gemini_raw(
+                model,
+                system_instruction=system_instruction,
+                prompt=prompt,
+                response_schema=response_schema,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+            )
+        except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
+            parsed = None
+        except Exception as exc:
+            logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
+            parsed = None
+        if parsed is not None:
+            return parsed, model
+    return None
+
+
+def _clean_ai_str(value: Any, limit: int = 500) -> str:
+    text = str(value or "").strip()
+    if text.lower() in {"null", "none", "n/a", "unknown"}:
+        return ""
+    return text[:limit]
+
+
+async def extract_resume_with_ai(resume_text: str) -> Optional[Dict[str, Any]]:
+    """Extracts structured profile fields, experiences, projects, and starter answers via Gemini."""
+    trimmed = (resume_text or "").strip()[:16000]
+    if len(trimmed) < 20 or not is_configured():
+        return None
+
+    prompt = (
+        "Parse this resume into structured fields, work experiences, projects, and up to 5 starter "
+        "job-application answers grounded strictly in the resume.\n\n"
+        "Starter answer topics to cover when supported by the resume:\n"
+        "1. Tell me about yourself\n"
+        "2. Tell me about a technical project you built and are proud of\n"
+        "3. Describe a challenging technical problem you solved\n"
+        "4. What are your strongest technical skills?\n"
+        "5. Why are you interested in this field / engineering?\n\n"
+        f"RESUME TEXT:\n{trimmed}"
+    )
+
+    result = await generate_json(
+        system_instruction=RESUME_SYSTEM_INSTRUCTION,
+        prompt=prompt,
+        response_schema=RESUME_RESPONSE_SCHEMA,
+        temperature=0.15,
+        max_output_tokens=2400,
+    )
+    if not result:
+        return None
+
+    parsed, model_used = result
+    raw_fields = parsed.get("fields") or {}
+    allowed_keys = (
+        "first_name", "last_name", "email", "phone", "city", "country",
+        "college", "degree", "branch", "graduation_year",
+        "linkedin_url", "github_url", "portfolio_url", "summary",
+    )
+    fields: Dict[str, str] = {}
+    for key in allowed_keys:
+        val = _clean_ai_str(raw_fields.get(key), limit=800 if key == "summary" else 200)
+        if val:
+            fields[key] = val
+
+    experiences: List[Dict[str, Any]] = []
+    for exp in (parsed.get("experiences") or [])[:10]:
+        if not isinstance(exp, dict):
+            continue
+        company = _clean_ai_str(exp.get("company"), 120)
+        position = _clean_ai_str(exp.get("position"), 120)
+        if not company or not position:
+            continue
+        experiences.append(
+            {
+                "company": company,
+                "position": position,
+                "start_date": _clean_ai_str(exp.get("start_date"), 40) or None,
+                "end_date": _clean_ai_str(exp.get("end_date"), 40) or None,
+                "is_current": bool(exp.get("is_current", False)),
+                "description": _clean_ai_str(exp.get("description"), 1500) or None,
+            }
+        )
+
+    projects: List[Dict[str, Any]] = []
+    for proj in (parsed.get("projects") or [])[:10]:
+        if not isinstance(proj, dict):
+            continue
+        name = _clean_ai_str(proj.get("name"), 120)
+        if not name:
+            continue
+        projects.append(
+            {
+                "name": name,
+                "technologies": _clean_ai_str(proj.get("technologies"), 200) or None,
+                "project_url": _clean_ai_str(proj.get("project_url"), 300) or None,
+                "description": _clean_ai_str(proj.get("description"), 1500) or None,
+            }
+        )
+
+    starter_answers: List[Dict[str, str]] = []
+    for ans in (parsed.get("starter_answers") or [])[:5]:
+        if not isinstance(ans, dict):
+            continue
+        q = _clean_ai_str(ans.get("question"), 200)
+        a = _clean_ai_str(ans.get("answer"), 2000)
+        if q and a:
+            starter_answers.append(
+                {
+                    "question": q,
+                    "answer": a,
+                    "tags": _clean_ai_str(ans.get("tags"), 120) or "resume-starter",
+                }
+            )
+
+    return {
+        "fields": fields,
+        "experiences": experiences,
+        "projects": projects,
+        "starter_answers": starter_answers,
+        "model": model_used,
+    }
 
 
 async def generate_email_draft(
@@ -282,20 +504,21 @@ async def generate_email_draft(
             kind, company, position, student_name, contact_name, contact_title,
             days_since_apply, notes, application_status,
         )
-        models = [settings.GEMINI_MODEL] + [m for m in FALLBACK_MODELS if m != settings.GEMINI_MODEL]
-        for model in models:
-            try:
-                draft = await _call_gemini(model, prompt)
-            except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
-                logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
-                draft = None
-            except Exception as exc:  # never let AI availability break a follow-up
-                logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
-                draft = None
-            if draft:
+        result = await generate_json(
+            system_instruction=SYSTEM_INSTRUCTION,
+            prompt=prompt,
+            response_schema=EMAIL_RESPONSE_SCHEMA,
+            temperature=0.6,
+            max_output_tokens=900,
+        )
+        if result:
+            parsed, model = result
+            subject = _normalise(parsed.get("subject"))
+            body = _normalise(parsed.get("body"))
+            if subject and body:
                 return {
-                    "subject": draft["subject"],
-                    "body": draft["body"],
+                    "subject": subject[:200],
+                    "body": body[:6000],
                     "ai_generated": True,
                     "model": model,
                 }

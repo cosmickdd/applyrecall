@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from typing import Dict, Any, List
-from app.database import get_db, now_iso, new_uuid
+from app.database import get_db, now_iso, new_uuid, db_transaction
 from app.routers.auth import get_current_user_id, ensure_profile_exists
 from app.services.resume_parser import (
+    FIELD_ORDER,
     MAX_RESUME_BYTES,
     extract_resume_text,
-    parse_resume,
-    parse_resume_extras,
+    parse_resume_with_ai_fallback,
 )
 from app.models.schemas import (
     ProfileUpdate,
@@ -14,7 +14,8 @@ from app.models.schemas import (
     ExperienceCreate,
     ExperienceResponse,
     ProjectCreate,
-    ProjectResponse
+    ProjectResponse,
+    ResumeOnboardRequest,
 )
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -117,14 +118,119 @@ async def resume_autofill(
             detail="We could not read any text from that resume. If it is a scanned PDF, upload a text-based PDF, DOCX, or TXT file instead."
         )
 
-    fields = parse_resume(text)
-    extras = parse_resume_extras(text)
+    parsed = await parse_resume_with_ai_fallback(text)
     return {
-        "fields": fields,
-        "detected_fields": len(fields),
-        "experiences": extras["experiences"],
-        "projects": extras["projects"],
+        "fields": parsed["fields"],
+        "detected_fields": parsed["detected_fields"],
+        "experiences": parsed["experiences"],
+        "projects": parsed["projects"],
+        "starter_answers": parsed["starter_answers"],
+        "ai_enhanced": parsed["ai_enhanced"],
+        "model": parsed["model"],
         "source_filename": file.filename,
+    }
+
+
+@router.post("/resume-onboard", response_model=Dict[str, Any])
+async def resume_onboard(
+    req: ResumeOnboardRequest,
+    user_id: str = Depends(get_current_user_id),
+    conn = Depends(get_db),
+):
+    """Saves parsed profile fields, experiences, projects, and starter answers in one atomic pass."""
+    await ensure_profile_exists(conn, user_id)
+    now = now_iso()
+
+    fields_updated = 0
+    experiences_added = 0
+    projects_added = 0
+    answers_added = 0
+
+    async with db_transaction(conn):
+        cursor = await conn.execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,))
+        existing_row = await cursor.fetchone()
+        existing_profile = dict(existing_row) if existing_row else {}
+
+        update_data: Dict[str, Any] = {}
+        for key, raw_val in (req.fields or {}).items():
+            if key not in FIELD_ORDER:
+                continue
+            val = (raw_val or "").strip()
+            if not val:
+                continue
+            current = str(existing_profile.get(key) or "").strip()
+            if req.overwrite or not current:
+                update_data[key] = val
+                fields_updated += 1
+
+        if update_data:
+            fn = update_data.get("first_name", existing_profile.get("first_name") or "")
+            ln = update_data.get("last_name", existing_profile.get("last_name") or "")
+            full_name = f"{fn} {ln}".strip()
+            if full_name:
+                update_data["full_name"] = full_name
+            update_data["updated_at"] = now
+            cols = [f"{k} = ?" for k in update_data.keys()]
+            vals = list(update_data.values()) + [user_id]
+            await conn.execute(f"UPDATE profiles SET {', '.join(cols)} WHERE user_id = ?", vals)
+
+        exp_rows = await (await conn.execute(
+            "SELECT company, position FROM experiences WHERE user_id = ?", (user_id,)
+        )).fetchall()
+        seen_exp = {(str(r["company"]).strip().lower(), str(r["position"]).strip().lower()) for r in exp_rows}
+        for exp in req.experiences[:10]:
+            comp = exp.company.strip()
+            pos = exp.position.strip()
+            if not comp or not pos or (comp.lower(), pos.lower()) in seen_exp:
+                continue
+            seen_exp.add((comp.lower(), pos.lower()))
+            await conn.execute(
+                """INSERT INTO experiences (id, user_id, company, position, description, start_date, end_date, is_current, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (new_uuid(), user_id, comp, pos, exp.description, exp.start_date, exp.end_date, bool(exp.is_current), now),
+            )
+            experiences_added += 1
+
+        proj_rows = await (await conn.execute(
+            "SELECT name FROM projects WHERE user_id = ?", (user_id,)
+        )).fetchall()
+        seen_proj = {str(r["name"]).strip().lower() for r in proj_rows}
+        for proj in req.projects[:10]:
+            name = proj.name.strip()
+            if not name or name.lower() in seen_proj:
+                continue
+            seen_proj.add(name.lower())
+            await conn.execute(
+                """INSERT INTO projects (id, user_id, name, description, project_url, technologies, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (new_uuid(), user_id, name, proj.description, proj.project_url, proj.technologies, now),
+            )
+            projects_added += 1
+
+        ans_rows = await (await conn.execute(
+            "SELECT question FROM answers WHERE user_id = ?", (user_id,)
+        )).fetchall()
+        seen_ans = {str(r["question"]).strip().lower() for r in ans_rows}
+        for item in req.starter_answers[:5]:
+            q = item.question.strip()
+            a = item.answer.strip()
+            if not q or not a or q.lower() in seen_ans:
+                continue
+            seen_ans.add(q.lower())
+            await conn.execute(
+                """INSERT INTO answers (id, user_id, question, answer, scope, company, role, tags, created_at, updated_at, last_used_at)
+                   VALUES (?, ?, ?, ?, 'general', NULL, NULL, ?, ?, ?, ?)""",
+                (new_uuid(), user_id, q, a, (item.tags or "resume-starter").strip(), now, now, now),
+            )
+            answers_added += 1
+
+    full_profile = await get_profile(user_id=user_id, conn=conn)
+    return {
+        "fields_updated": fields_updated,
+        "experiences_added": experiences_added,
+        "projects_added": projects_added,
+        "answers_added": answers_added,
+        **full_profile,
     }
 
 @router.post("/experiences", response_model=ExperienceResponse)

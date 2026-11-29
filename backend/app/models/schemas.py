@@ -328,3 +328,17 @@ class DashboardSummaryResponse(BaseModel):
     extension_connected: bool
     outreach_scheduled: int = 0
     contacts_count: int = 0
+
+
+class StarterAnswerItem(BaseModel):
+    question: str
+    answer: str
+    tags: Optional[str] = "resume-starter"
+
+
+class ResumeOnboardRequest(BaseModel):
+    fields: Dict[str, Optional[str]] = Field(default_factory=dict)
+    overwrite: bool = False
+    experiences: List[ExperienceCreate] = Field(default_factory=list)
+    projects: List[ProjectCreate] = Field(default_factory=list)
+    starter_answers: List[StarterAnswerItem] = Field(default_factory=list)

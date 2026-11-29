@@ -8,12 +8,12 @@
 
 | Field | Current State |
 | --- | --- |
-| **Active Phase** | **Phase 0 — Production Stability & Core Loop Check** (Preparing to begin **Phase 1: Unified Gemini Brain + 30s Onboarding**) |
-| **Last Completed Work** | Docs & tracker created (`docs/`); Landing Page hero/features/Answer Library revamp + Apple Liquid Glass Overview revamp pushed |
-| **Latest Code Commit** | `67aa948` (`feat(landing): add bespoke Answer Library showcase visual to #answers section`) |
-| **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** as of `67aa948` |
-| **Backend Tests (`pytest`)** | **Not run after recent doc edit** (test runner lives at `backend\venv\Scripts\pytest.exe`; see `README.md` §05) |
-| **Next Immediate Action** | 1. Verify production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 1**: upgrade `backend/app/services/ai.py` + `resume_parser.py` for full AI Resume-to-Vault onboarding |
+| **Active Phase** | **Phase 1 Complete** — Ready for **Phase 2: Smart Answer Matching, Tailoring & Self-Learning Autofill** |
+| **Last Completed Work** | Phase 1: Unified Gemini `generate_json` brain (`ai.py`), AI + regex hybrid resume parser + starter Answer Library generation (`resume_parser.py`), atomic `POST /api/profile/resume-onboard` (`profile.py`), 1-click **"Save All to My Vault"** preview UI (`profile/page.tsx`), and 4 new tests |
+| **Latest Code Commit** | Updated on push of Phase 1 (`test_phase1_ai_onboarding.py` + Phase 1 implementation) |
+| **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
+| **Backend Tests (`pytest`)** | **7 passed in 1.84s** (`tests/test_phase1_ai_onboarding.py`, `tests/test_contact_move.py`, `tests/test_outreach_contact.py` via `.\venv\Scripts\pytest.exe`) |
+| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 2**: `POST /api/answers/tailor` + `POST /api/profile/map-fields` + Chrome extension inline Tailor & edit capture |
 
 ---
 
@@ -57,12 +57,12 @@ Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · 
 - [ ] **End-to-End Smoke Test on Live URLs:** Sign up → Upload resume → Pair extension → Autofill 1 form → Confirm logged in `/overview` and `/outreach`.
 - [ ] **Indian Job Portal Audit (`extension/content.js`):** Test field detection on Internshala, Wellfound, Unstop, Superset alongside Greenhouse/Lever/Workday/Ashby.
 
-### Phase 1 — Unified Gemini Brain & 30s Onboarding *(Next Up)*
-- [ ] Refactor `backend/app/services/ai.py` with shared `generate_json(...)` Gemini helper + retry/fallback.
-- [ ] Upgrade `backend/app/services/resume_parser.py` to extract Profile + Experiences + Projects + 5 starter Answer Library items when `GEMINI_API_KEY` is present (keep regex fallback).
-- [ ] Add bulk-onboarding save endpoint in `backend/app/routers/profile.py`.
-- [ ] Update `dashboard/app/profile/page.tsx` with 1-click **"Save All to My Vault"** preview UI.
-- [ ] Write & run unit tests for AI resume parsing (mocked Gemini + fallback path).
+### Phase 1 — Unified Gemini Brain & 30s Onboarding *(Completed)*
+- [x] Refactor `backend/app/services/ai.py` with shared `generate_json(...)` Gemini helper + retry/fallback.
+- [x] Upgrade `backend/app/services/resume_parser.py` (`parse_resume_with_ai_fallback`) to extract Profile + Experiences + Projects + up to 5 starter Answer Library items when `GEMINI_API_KEY` is present (with deterministic fallback).
+- [x] Add atomic bulk-onboarding save endpoint (`POST /api/profile/resume-onboard`) in `backend/app/routers/profile.py`.
+- [x] Update `dashboard/app/profile/page.tsx` with **"Review Resume Extraction"** + 1-click **"Save All to My Vault"** preview UI.
+- [x] Write & pass unit/integration tests (`backend/tests/test_phase1_ai_onboarding.py` — 4/4 passed).
 
 ### Phase 2 — Smart Answer Matching, Tailoring & Self-Learning Autofill
 - [ ] Add `POST /api/answers/tailor` in `backend/app/routers/answers.py` (uses `matching.py` first, then Gemini tailoring).
