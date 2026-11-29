@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import urllib.parse
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -24,7 +25,21 @@ from app.config import settings
 logger = logging.getLogger("applyrecall.ai")
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash")
+FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+
+_AI_RUNTIME: Dict[str, Optional[str]] = {
+    "last_status": "untested",
+    "last_model": None,
+    "last_error": None,
+    "last_checked_at": None,
+}
+
+
+def _record_telemetry(status: str, model: Optional[str], error: Optional[str] = None) -> None:
+    _AI_RUNTIME["last_status"] = status
+    _AI_RUNTIME["last_model"] = model
+    _AI_RUNTIME["last_error"] = error
+    _AI_RUNTIME["last_checked_at"] = datetime.now(timezone.utc).isoformat()
 
 KIND_LABELS = {
     "follow_up": "first follow-up after applying",
@@ -289,6 +304,42 @@ RESUME_RESPONSE_SCHEMA: Dict[str, Any] = {
 }
 
 
+def status_snapshot() -> Dict[str, Any]:
+    """Non-secret snapshot of Gemini availability and most recent call outcome."""
+    return {
+        "configured": is_configured(),
+        "model": settings.GEMINI_MODEL,
+        "last_status": _AI_RUNTIME["last_status"],
+        "last_model": _AI_RUNTIME["last_model"],
+        "last_error": _AI_RUNTIME["last_error"],
+        "last_checked_at": _AI_RUNTIME["last_checked_at"],
+    }
+
+
+async def ping_gemini() -> Dict[str, Any]:
+    """Runs a minimal structured JSON request to confirm the configured key works live."""
+    if not is_configured():
+        return {**status_snapshot(), "live_ok": False}
+
+    result = await generate_json(
+        system_instruction="Return JSON matching the schema.",
+        prompt="Respond with status='ok'.",
+        response_schema={
+            "type": "OBJECT",
+            "properties": {"status": {"type": "STRING"}},
+            "required": ["status"],
+        },
+        temperature=0.0,
+        max_output_tokens=128,
+    )
+    snap = status_snapshot()
+    return {
+        **snap,
+        "live_ok": bool(result),
+        "active_model": result[1] if result else None,
+    }
+
+
 async def _call_gemini_raw(
     model: str,
     *,
@@ -299,12 +350,14 @@ async def _call_gemini_raw(
     max_output_tokens: int,
 ) -> Optional[Dict[str, Any]]:
     url = GEMINI_ENDPOINT.format(model=model)
+    # Gemini 2.5 reasoning tokens share maxOutputTokens; reserve headroom so JSON never truncates.
+    effective_max_tokens = max(max_output_tokens, 2048) if "2.5" in model else max_output_tokens
     payload = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": temperature,
-            "maxOutputTokens": max_output_tokens,
+            "maxOutputTokens": effective_max_tokens,
             "responseMimeType": "application/json",
             "responseSchema": response_schema,
         },
@@ -315,30 +368,35 @@ async def _call_gemini_raw(
             json=payload,
             headers={"x-goog-api-key": settings.GEMINI_API_KEY, "content-type": "application/json"},
         )
-    if resp.status_code == 404:
-        return None
     if resp.status_code != 200:
         logger.warning(
             "[GEMINI_FAILED] model=%s status=%s body=%s", model, resp.status_code, resp.text[:300]
         )
+        _record_telemetry("error", model, f"HTTP {resp.status_code}")
         return None
 
     data = resp.json()
     candidates = data.get("candidates") or []
     if not candidates:
         logger.warning("[GEMINI_EMPTY] model=%s reason=%s", model, data.get("promptFeedback"))
+        _record_telemetry("error", model, "empty_candidates")
         return None
 
     parts = candidates[0].get("content", {}).get("parts") or []
-    raw = "".join(part.get("text", "") for part in parts).strip()
+    raw = "".join(part.get("text", "") for part in parts if not part.get("thought")).strip()
     if not raw:
+        _record_telemetry("error", model, "empty_text")
         return None
 
     # Response schema normally guarantees JSON; tolerate fenced output just in case.
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-z]*\n?|```$", "", raw, flags=re.IGNORECASE).strip()
     parsed = json.loads(raw)
-    return parsed if isinstance(parsed, dict) else None
+    if isinstance(parsed, dict):
+        _record_telemetry("ok", model, None)
+        return parsed
+    _record_telemetry("error", model, "non_dict_json")
+    return None
 
 
 async def generate_json(
@@ -365,9 +423,11 @@ async def generate_json(
             )
         except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
             logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
+            _record_telemetry("error", model, type(exc).__name__)
             parsed = None
         except Exception as exc:
             logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
+            _record_telemetry("error", model, type(exc).__name__)
             parsed = None
         if parsed is not None:
             return parsed, model

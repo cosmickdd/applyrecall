@@ -13,7 +13,7 @@
 | **Latest Code Commit** | Updated on push of Phase 2 (`test_phase2_smart_answers.py` + Phase 2 implementation) |
 | **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
 | **Extension Prompt Tests** | `node scripts/test_extension_prompt_rules.js` — **PASSED** (`all project prompt cases passed`) |
-| **Backend Tests (`pytest`)** | **46 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
+| **Backend Tests (`pytest`)** | **48 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
 | **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 3**: `POST /api/applications/fit-check`, Referral DM generator, `POST /api/applications/{id}/prep`, and NL Telegram |
 
 ---

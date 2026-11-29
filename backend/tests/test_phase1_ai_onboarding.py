@@ -209,3 +209,95 @@ def test_resume_onboard_endpoint_saves_and_deduplicates():
             assert ans_q in questions
 
     asyncio.run(_run())
+
+
+def test_health_and_ai_status_endpoints(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-secret-key")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+
+    async def fake_generate_json(**kwargs):
+        ai._record_telemetry("ok", "gemini-2.5-flash", None)
+        return ({"status": "ok"}, "gemini-2.5-flash")
+
+    monkeypatch.setattr(ai, "generate_json", fake_generate_json)
+
+    async def _run():
+        await init_db()
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            health = await client.get("/health")
+            assert health.status_code == 200
+            body = health.json()
+            assert body["status"] == "healthy"
+            assert body["gemini"]["configured"] is True
+            assert body["gemini"]["model"] == "gemini-2.5-flash"
+            assert "test-secret-key" not in health.text
+
+            unauth = await client.get("/api/ai/status")
+            assert unauth.status_code == 401
+
+            live = await client.get("/api/ai/status?live=true", headers=HEADERS)
+            assert live.status_code == 200
+            live_data = live.json()
+            assert live_data["live_ok"] is True
+            assert live_data["active_model"] == "gemini-2.5-flash"
+            assert live_data["last_status"] == "ok"
+
+    asyncio.run(_run())
+
+
+def test_call_gemini_raw_filters_thought_parts_and_reserves_tokens(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+        text = "{}"
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "Internal reasoning...", "thought": True},
+                                {"text": '{"subject": "Hello", "body": "World"}'},
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            captured["url"] = url
+            captured["payload"] = json
+            captured["headers"] = headers
+            return _FakeResp()
+
+    monkeypatch.setattr(ai.httpx, "AsyncClient", _FakeClient)
+
+    async def _run():
+        parsed = await ai._call_gemini_raw(
+            "gemini-2.5-flash",
+            system_instruction="sys",
+            prompt="prompt",
+            response_schema={"type": "OBJECT"},
+            temperature=0.4,
+            max_output_tokens=700,
+        )
+        assert parsed == {"subject": "Hello", "body": "World"}
+        assert captured["payload"]["generationConfig"]["maxOutputTokens"] == 2048
+        assert captured["headers"]["x-goog-api-key"] == "test-key"
+        assert ai.status_snapshot()["last_status"] == "ok"
+
+    asyncio.run(_run())

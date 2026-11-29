@@ -1,7 +1,7 @@
 import os
 import asyncio
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
@@ -83,4 +83,17 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy"}
+    from app.services import ai
+    return {"status": "healthy", "gemini": ai.status_snapshot()}
+
+
+@app.get("/api/ai/status")
+async def ai_status(
+    live: bool = False,
+    user_id: str = Depends(auth.get_current_user_id),
+):
+    """Returns non-secret Gemini configuration & optional live connectivity ping."""
+    from app.services import ai
+    if live:
+        return await ai.ping_gemini()
+    return ai.status_snapshot()
