@@ -2,7 +2,6 @@
 
 import { useState, useId, useEffect } from 'react'
 import type { SVGProps, MouseEvent } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
   Zap,
@@ -19,77 +18,97 @@ import {
   Sparkles,
   ArrowRight,
   Puzzle,
-  Download,
   CheckCircle2,
-  HelpCircle,
-  FileText
+  HelpCircle
 } from 'lucide-react'
-import FluxPay from '@/components/ui/fluxpay'
-import type { FluxPayFeature, FluxPayNavItem, FluxPayStat } from '@/components/ui/fluxpay'
+import ColdEmailCrowdHero from '@/components/ui/cold-email-crowd-hero'
 import AuthModal from '@/components/AuthModal'
 
-const FONTS_URL =
-  'https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500&family=Instrument+Serif:ital@1&family=Inter+Tight:wght@400..700&display=swap'
-
-const STATS: FluxPayStat[] = [
+const FEATURES = [
   {
-    prefix: '< ',
-    value: 1.5,
-    decimals: 1,
-    suffix: 's',
-    label: 'average ATS form autofill speed'
-  },
-  {
-    prefix: '~',
-    value: 15,
-    decimals: 0,
-    suffix: ' min',
-    label: 'saved on every job application'
-  },
-  {
-    value: 100,
-    decimals: 0,
-    suffix: '%',
-    label: 'private on-device memory encryption'
-  }
-]
-
-const FEATURES: FluxPayFeature[] = [
-  {
-    icon: <Zap className="w-3.5 h-3.5 text-[#79bdff]" strokeWidth={2.2} />,
+    icon: <Zap className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Extension',
     title: '1-Click Application Autofill',
     description: 'Instantly completes repetitive application forms across Greenhouse, Lever, and Workday'
   },
   {
-    icon: <BookmarkCheck className="w-3.5 h-3.5 text-[#79bdff]" strokeWidth={2.2} />,
+    icon: <BookmarkCheck className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Memory',
     title: 'Curated Answer Library',
     description: 'Remembers past approved responses to complex essays and adapts them to new roles'
   },
   {
-    icon: <Send className="w-3.5 h-3.5 text-[#79bdff]" strokeWidth={2.2} />,
+    icon: <Send className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Mobile Bot',
     title: 'Telegram Follow-Up Assistant',
     description: 'Sends morning application summaries, interview reminders, and instant status updates'
   },
   {
-    icon: <Clock className="w-3.5 h-3.5 text-[#79bdff]" strokeWidth={2.2} />,
+    icon: <Clock className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Radar',
     title: '7-Day Follow-Up Alerts',
     description: 'Pre-drafts polite check-in emails when recruiters have not responded in over a week'
   },
   {
-    icon: <ShieldCheck className="w-3.5 h-3.5 text-[#79bdff]" strokeWidth={2.2} />,
+    icon: <ShieldCheck className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Privacy',
     title: 'Encrypted Career Vault',
     description: 'Stored safely on your computer. Your application data remains confidential and private'
   },
   {
-    icon: <Layers className="w-3.5 h-3.5 text-[#79bdff]" strokeWidth={2.2} />,
+    icon: <Layers className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Pipeline',
     title: 'Live Application Tracker',
     description: 'Automatically organizes every applied role across Saved, Applied, Interview, and Offer'
+  }
+]
+
+const STEPS = [
+  {
+    title: 'Curate your answers once',
+    body: 'Write thoughtful responses to key essay prompts—like “Why this role?” or “Greatest technical accomplishment”. ApplyRecall encrypts and stores them in your career vault.'
+  },
+  {
+    title: 'Autofill in under 1.5 seconds',
+    body: 'Navigate to any application on Greenhouse, Lever, Workday, or Handshake. The Chrome extension detects all inputs and auto-completes the application with your approved answers.'
+  },
+  {
+    title: 'Follow-up radar takes over',
+    body: 'ApplyRecall logs every submitted job to your tracker. After 7 days of recruiter silence, it cues an automatic check-in notification with a pre-written polite follow-up email.'
+  }
+]
+
+const ATS_PLATFORMS = [
+  { name: 'Greenhouse ATS', desc: '1-click field autofill' },
+  { name: 'Lever.co', desc: 'Custom essay recall' },
+  { name: 'Workday Jobs', desc: 'Multi-step form support' },
+  { name: 'AshbyHQ', desc: 'Instant profile population' },
+  { name: 'Taleo Oracle', desc: 'Full profile sync' },
+  { name: 'LinkedIn Easy Apply', desc: 'Smart answer prompts' },
+  { name: 'Handshake Jobs', desc: 'Student resume match' },
+  { name: 'Direct Portals', desc: 'Universal field detection' }
+]
+
+const SECURITY_POINTS = [
+  {
+    icon: <Lock className="w-5 h-5" />,
+    title: '256-Bit Cryptography',
+    body: 'Device pairing uses SHA-256 hashed keys and 256-bit cryptographically secure random tokens.'
+  },
+  {
+    icon: <ShieldCheck className="w-5 h-5" />,
+    title: 'Zero Keystroke Logging',
+    body: 'The extension never monitors your keyboard or browsing. It only scans form elements when prompted.'
+  },
+  {
+    icon: <Laptop className="w-5 h-5" />,
+    title: 'Private Memory',
+    body: 'Your essay answers are stored on-device and in your private authenticated database account.'
+  },
+  {
+    icon: <CheckCircle2 className="w-5 h-5" />,
+    title: 'No Third-Party Brokers',
+    body: 'We never sell application lists, contact data, or writing samples to advertisers or recruiters.'
   }
 ]
 
@@ -127,7 +146,7 @@ function ApplyRecallLogoMark(props: SVGProps<SVGSVGElement>) {
           <stop offset="1" stopColor="#e4f4ff" />
         </linearGradient>
       </defs>
-      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill={`url(#${gradient})`} stroke="url(#${gradient})" />
+      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill={`url(#${gradient})`} stroke={`url(#${gradient})`} />
     </svg>
   )
 }
@@ -143,7 +162,6 @@ export default function LandingView({
   initialModalMode = 'signup',
   initialRedirect
 }: LandingViewProps) {
-  const router = useRouter()
   const [authModalOpen, setAuthModalOpen] = useState(initialModalOpen)
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>(initialModalMode)
   const [redirectTo, setRedirectTo] = useState<string | undefined>(initialRedirect)
@@ -201,215 +219,151 @@ export default function LandingView({
     }
   }
 
-  const navItems: FluxPayNavItem[] = [
-    { label: 'Overview', href: '#overview', active: true },
-    { label: 'Features', href: '#features' },
-    { label: 'Answer Library', href: '#answers' },
-    { label: 'Download Extension', href: '#extension', onClick: openExtensionAuth },
-    { label: 'Security', href: '#security' },
-    { label: 'FAQ', href: '#faq' },
-    { label: 'Sign In', href: '#signin', onClick: openSignIn },
-    { label: 'Sign Up', href: '#signup', onClick: openSignUp },
-    { label: 'Dashboard', href: '#dashboard', onClick: openSignIn }
-  ]
-
   return (
-    <div className="w-full min-h-screen bg-[#000000] text-white selection:bg-[#79bdff]/30 relative">
-      <link rel="preconnect" href="https://fonts.googleapis.com" />
-      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-      <link rel="stylesheet" href={FONTS_URL} precedence="default" />
-
-      {/* Hero Section Powered by FluxPay */}
-      <section id="overview" aria-label="Hero Overview">
-        <h1 className="sr-only">
-          ApplyRecall — job application autofill and answer memory for Greenhouse, Lever, Workday and Ashby
-        </h1>
-        <FluxPay
-          headingLevel={2}
-          brandName="ApplyRecall"
-          logo={<ApplyRecallLogoMark />}
-          badge="Personal Application Memory & Autonomous Job Copilot"
-          titleLines={['Apply Once, *Remember Everything*,', 'Built For *Every Job You Chase*']}
-          titleLinesPhone={['Apply Once,', '*Remember Everything*,', 'Built For *What’s Next*']}
-          navItems={navItems}
-          navStyle="menu"
-          signIn={{ label: 'Sign In', href: '#signin', onClick: openSignIn }}
-          signUp={{ label: 'Sign Up', href: '#signup', onClick: openSignUp }}
-          primaryAction={{ label: 'Get Started Free', href: '#signup', onClick: openSignUp }}
-          secondaryAction={{ label: 'Download Extension', href: '#extension', onClick: openExtensionAuth }}
-          stats={STATS}
-          features={FEATURES}
-          fonts={{
-            sans: "'Inter Tight', var(--font-sans, ui-sans-serif, system-ui, sans-serif)",
-            serif: "'Instrument Serif', var(--font-serif, ui-serif, Georgia, serif)",
-            mono: "'Geist Mono', var(--font-mono, ui-monospace, monospace)"
-          }}
-          palette={{
-            night: '#040c27',
-            ink: '#f5f8ff',
-            restColor: '#1f4a8e',
-            litColor: '#65b5ff',
-            paleColor: '#d4ecff',
-            rippleColor: '#4f9cf0',
-            rippleWhite: '#f0f8ff',
-            glowCore: '#e4f4ff',
-            glowMid: '#79bdff',
-            glowWash: '#2a6cd6'
-          }}
-          glow={{ strength: 0.8 }}
-          field={{ columns: 74 }}
-          ripple={{ every: 3 }}
-          cursor={{ radius: 170 }}
+    <div className="w-full min-h-screen bg-[#f8faff] text-[#111827]">
+      {/* Hero */}
+      <section id="overview" aria-label="ApplyRecall overview">
+        <ColdEmailCrowdHero
+          brand="ApplyRecall"
+          onSignIn={() => openSignIn()}
+          onSignUp={() => openSignUp()}
+          onGetExtension={() => openExtensionAuth()}
         />
       </section>
 
-      {/* Structured Semantic Body for Visitors & Search Crawlers */}
-      <div className="w-full bg-[#040c27] border-t border-white/10">
+      <div className="w-full border-t border-[#111827]/10 bg-[#f8faff]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-20 space-y-24">
-          
-          {/* Section 1: How It Works */}
+
+          {/* Feature grid */}
           <section id="features" className="space-y-12">
             <div className="text-center space-y-4 max-w-2xl mx-auto">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/15 text-[#8fcbff] border border-blue-400/25 uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5 text-[#79bdff]" />
-                <span>How ApplyRecall Works</span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EEF2FF] text-[#182FA5] border border-[#2142E7]/20 uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>What ApplyRecall does</span>
               </span>
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white">
-                Three Simple Steps to Effortless Applications
+              <h2 className="font-editorial text-3xl sm:text-4xl lg:text-5xl text-[#111827] tracking-tight">
+                An application memory that works while you sleep
               </h2>
-              <p className="text-sm text-slate-300 leading-relaxed">
+              <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed">
                 Stop filling out the same graduation date, phone number, and essay questions 50 times. ApplyRecall automates the boring work so you can focus on interviews.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <article className="p-6 rounded-2xl bg-white/[0.03] border border-white/10 space-y-4 hover:border-[#79bdff]/40 transition-colors">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#79bdff] to-[#2563eb] flex items-center justify-center text-white font-bold text-sm shadow-md shadow-blue-500/20">
-                  1
-                </div>
-                <h3 className="text-lg font-bold text-white">Curate Your Answers Once</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Write thoughtful responses to key essay prompts—like <em>&quot;Why this role?&quot;</em> or <em>&quot;Greatest technical accomplishment&quot;</em>. ApplyRecall encrypts and stores them in your career vault.
-                </p>
-              </article>
-
-              <article className="p-6 rounded-2xl bg-white/[0.03] border border-white/10 space-y-4 hover:border-[#79bdff]/40 transition-colors">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#79bdff] to-[#2563eb] flex items-center justify-center text-white font-bold text-sm shadow-md shadow-blue-500/20">
-                  2
-                </div>
-                <h3 className="text-lg font-bold text-white">Autofill in &lt; 1.5 Seconds</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Navigate to any application on Greenhouse, Lever, Workday, or Handshake. The Chrome extension detects all inputs and auto-completes the application with your approved answers.
-                </p>
-              </article>
-
-              <article className="p-6 rounded-2xl bg-white/[0.03] border border-white/10 space-y-4 hover:border-[#79bdff]/40 transition-colors">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#79bdff] to-[#2563eb] flex items-center justify-center text-white font-bold text-sm shadow-md shadow-blue-500/20">
-                  3
-                </div>
-                <h3 className="text-lg font-bold text-white">Follow-Up Radar Alerts</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  ApplyRecall logs every submitted job to your tracker. After 7 days of recruiter silence, it cues an automatic check-in notification with a pre-written polite follow-up email.
-                </p>
-              </article>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {FEATURES.map((feature) => (
+                <article key={feature.title} className="p-6 rounded-2xl bg-white border border-[#111827]/10 shadow-[0_2px_8px_rgba(17,24,39,0.04)] space-y-3 hover:border-[#2142E7]/35 transition-colors">
+                  <div className="flex items-center gap-2">
+                    <span className="w-8 h-8 rounded-lg bg-[#EEF2FF] text-[#2142E7] flex items-center justify-center">
+                      {feature.icon}
+                    </span>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#70747D]">{feature.tag}</span>
+                  </div>
+                  <h3 className="font-editorial text-xl text-[#111827]">{feature.title}</h3>
+                  <p className="text-sm text-[#4B5563] leading-relaxed">{feature.description}</p>
+                </article>
+              ))}
             </div>
           </section>
 
-          {/* Section 2: Supported ATS Platforms */}
-          <section id="answers" className="p-8 sm:p-10 rounded-3xl bg-gradient-to-b from-white/[0.04] to-transparent border border-white/10 space-y-8">
-            <div className="text-center space-y-3 max-w-xl mx-auto">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-widest">
-                Universal ATS Compatibility
-              </span>
-              <h2 className="text-2xl font-bold text-white tracking-tight">
-                Works Everywhere You Apply
+          {/* Answer library + ATS */}
+          <section id="answers" className="grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-10 items-start">
+            <div className="space-y-4">
+              <span className="text-xs font-semibold text-[#70747D] uppercase tracking-widest">Answer library</span>
+              <h2 className="font-editorial text-3xl sm:text-4xl text-[#111827] tracking-tight">
+                Your best answers, remembered for the next one
               </h2>
-              <p className="text-xs text-slate-300">
-                ApplyRecall integrates natively with all major hiring portals and career websites:
+              <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed">
+                Every approved essay answer is stored in your private vault and offered again the moment a similar prompt appears. You edit once, then reuse it forever.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-2 text-xs font-medium text-[#4B5563]">
+                {['Essay recall', 'Role-aware rewrites', 'Version history', 'One-click insert'].map((tag) => (
+                  <span key={tag} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#111827]/10">
+                    <Check className="w-3.5 h-3.5 text-[#2142E7]" />
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-6 sm:p-8 rounded-3xl bg-white border border-[#111827]/10 shadow-[0_2px_8px_rgba(17,24,39,0.04)] space-y-6">
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-[#70747D] uppercase tracking-widest">Universal ATS compatibility</span>
+                <h3 className="font-editorial text-2xl text-[#111827]">Works everywhere you apply</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {ATS_PLATFORMS.map((ats) => (
+                  <div key={ats.name} className="p-3.5 rounded-xl bg-[#F8FAFF] border border-[#111827]/10 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-[#2142E7]" />
+                      <span className="font-bold text-[#111827] text-xs">{ats.name}</span>
+                    </div>
+                    <p className="text-[11px] text-[#6B7280] pl-5">{ats.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* How it works */}
+          <section id="follow-ups" className="space-y-10">
+            <div className="text-center space-y-4 max-w-2xl mx-auto">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EEF2FF] text-[#182FA5] border border-[#2142E7]/20 uppercase tracking-wider">
+                <Clock className="w-3.5 h-3.5" />
+                <span>Follow-up autopilot</span>
+              </span>
+              <h2 className="font-editorial text-3xl sm:text-4xl text-[#111827] tracking-tight">
+                Three steps to effortless applications
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {STEPS.map((step, index) => (
+                <article key={step.title} className="p-6 rounded-2xl bg-white border border-[#111827]/10 shadow-[0_2px_8px_rgba(17,24,39,0.04)] space-y-4">
+                  <div className="w-9 h-9 rounded-xl bg-[#2142E7] text-white flex items-center justify-center font-bold text-sm shadow-[0_8px_18px_-8px_rgba(33,66,231,0.8)]">
+                    {index + 1}
+                  </div>
+                  <h3 className="font-editorial text-xl text-[#111827]">{step.title}</h3>
+                  <p className="text-sm text-[#4B5563] leading-relaxed">{step.body}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          {/* Security */}
+          <section id="security" className="space-y-10">
+            <div className="text-center space-y-4 max-w-2xl mx-auto">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EEF2FF] text-[#182FA5] border border-[#2142E7]/20 uppercase tracking-wider">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Zero compromises on security</span>
+              </span>
+              <h2 className="font-editorial text-3xl sm:text-4xl text-[#111827] tracking-tight">
+                Your career vault, strictly encrypted
+              </h2>
+              <p className="text-sm text-[#4B5563]">
+                We believe your application history, salary expectations, and written answers belong to you alone.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-medium text-slate-200">
-              {[
-                { name: 'Greenhouse ATS', desc: '1-click field autofill' },
-                { name: 'Lever.co', desc: 'Custom essay recall' },
-                { name: 'Workday Jobs', desc: 'Multi-step form support' },
-                { name: 'AshbyHQ', desc: 'Instant profile population' },
-                { name: 'Taleo Oracle', desc: 'Full profile sync' },
-                { name: 'LinkedIn Easy Apply', desc: 'Smart answer prompts' },
-                { name: 'Handshake Jobs', desc: 'Student resume match' },
-                { name: 'Direct Portals', desc: 'Universal field detection' }
-              ].map(ats => (
-                <div key={ats.name} className="p-4 rounded-xl bg-black/40 border border-white/10 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-[#79bdff]" />
-                    <span className="font-bold text-white text-xs">{ats.name}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 pl-5.5">{ats.desc}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {SECURITY_POINTS.map((point) => (
+                <div key={point.title} className="p-5 rounded-2xl bg-white border border-[#111827]/10 space-y-2">
+                  <span className="text-[#2142E7]">{point.icon}</span>
+                  <h3 className="font-editorial text-lg text-[#111827]">{point.title}</h3>
+                  <p className="text-[#4B5563] leading-relaxed text-xs">{point.body}</p>
                 </div>
               ))}
             </div>
           </section>
 
-          {/* Section 3: Bank-Grade Security Pledge */}
-          <section id="security" className="space-y-10">
-            <div className="text-center space-y-3 max-w-2xl mx-auto">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 uppercase tracking-wider">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Zero Compromises on Security</span>
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Your Career Vault, Strictly Encrypted
-              </h2>
-              <p className="text-sm text-slate-300">
-                We believe your application history, salary expectations, and written answers belong to you alone.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-              <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
-                <Lock className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm text-white">256-Bit Cryptography</h3>
-                <p className="text-slate-300 leading-relaxed text-xs">
-                  Device pairing uses SHA-256 hashed keys and 256-bit cryptographically secure random tokens.
-                </p>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm text-white">Zero Keystroke Logging</h3>
-                <p className="text-slate-300 leading-relaxed text-xs">
-                  The extension never monitors your keyboard or browsing. It only scans form elements when prompted.
-                </p>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
-                <Laptop className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm text-white">Private Memory</h3>
-                <p className="text-slate-300 leading-relaxed text-xs">
-                  Your essay answers are stored on-device and in your private authenticated database account.
-                </p>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm text-white">No Third-Party Brokers</h3>
-                <p className="text-slate-300 leading-relaxed text-xs">
-                  We never sell application lists, contact data, or writing samples to advertisers or recruiters.
-                </p>
-              </div>
-            </div>
-          </section>
-
-          {/* Section 4: Interactive FAQ Section */}
+          {/* FAQ */}
           <section id="faq" className="space-y-8 max-w-3xl mx-auto">
-            <div className="text-center space-y-3">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/15 text-[#8fcbff] border border-blue-400/25 uppercase tracking-wider">
-                <HelpCircle className="w-3.5 h-3.5 text-[#79bdff]" />
-                <span>Frequently Asked Questions</span>
+            <div className="text-center space-y-4">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EEF2FF] text-[#182FA5] border border-[#2142E7]/20 uppercase tracking-wider">
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Frequently asked questions</span>
               </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Everything You Need to Know
+              <h2 className="font-editorial text-3xl sm:text-4xl text-[#111827] tracking-tight">
+                Everything you need to know
               </h2>
             </div>
 
@@ -417,25 +371,22 @@ export default function LandingView({
               {LANDING_FAQS.map((faq, idx) => {
                 const isOpen = openFaq === idx
                 return (
-                  <div
-                    key={faq.q}
-                    className="rounded-2xl border border-white/10 bg-white/[0.02] overflow-hidden transition-all"
-                  >
+                  <div key={faq.q} className="rounded-2xl border border-[#111827]/10 bg-white overflow-hidden transition-all">
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
-                      className="w-full p-4 sm:p-5 text-left text-xs sm:text-sm font-bold text-white flex items-center justify-between gap-4 hover:bg-white/[0.04] transition-colors"
+                      className="w-full p-4 sm:p-5 text-left text-sm font-semibold text-[#111827] flex items-center justify-between gap-4 hover:bg-[#F8FAFF] transition-colors"
                     >
                       <span>{faq.q}</span>
                       {isOpen ? (
-                        <ChevronUp className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                        <ChevronUp className="w-4 h-4 text-[#70747D] flex-shrink-0" />
                       ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                        <ChevronDown className="w-4 h-4 text-[#70747D] flex-shrink-0" />
                       )}
                     </button>
 
                     {isOpen && (
-                      <div className="px-4 sm:px-5 pb-5 text-xs text-slate-300 leading-relaxed border-t border-white/5 pt-3">
+                      <div className="px-4 sm:px-5 pb-5 text-sm text-[#4B5563] leading-relaxed border-t border-[#111827]/5 pt-3">
                         {faq.a}
                       </div>
                     )}
@@ -445,13 +396,13 @@ export default function LandingView({
             </div>
           </section>
 
-          {/* Section 5: Bottom CTA Banner */}
-          <section className="p-8 sm:p-12 rounded-3xl bg-gradient-to-r from-blue-900/40 via-[#0a1128] to-blue-950/40 border border-[#79bdff]/30 text-center space-y-6 shadow-[0_0_80px_-20px_rgba(37,99,235,0.3)]">
+          {/* Bottom CTA */}
+          <section className="p-8 sm:p-12 rounded-3xl bg-[#EEF2FF] border border-[#2142E7]/20 text-center space-y-6">
             <div className="space-y-3 max-w-xl mx-auto">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Ready to Supercharge Your Job Search?
+              <h2 className="font-editorial text-3xl sm:text-4xl text-[#111827] tracking-tight">
+                Ready to supercharge your job search?
               </h2>
-              <p className="text-xs sm:text-sm text-slate-300">
+              <p className="text-sm text-[#4B5563]">
                 Join thousands of students and job seekers saving hours every week with ApplyRecall.
               </p>
             </div>
@@ -460,43 +411,43 @@ export default function LandingView({
               <a
                 href="#signup"
                 onClick={openSignUp}
-                className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-white hover:bg-slate-100 text-[#071029] font-bold text-xs uppercase tracking-wider shadow-lg shadow-white/10 transition-all flex items-center justify-center gap-2"
+                className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-[#2142E7] hover:bg-[#182FA5] text-white font-semibold text-sm shadow-[0_12px_26px_-12px_rgba(33,66,231,0.9)] transition-all flex items-center justify-center gap-2"
               >
-                <span>Get Started Free</span>
+                <span>Get started free</span>
                 <ArrowRight className="w-4 h-4" />
               </a>
               <a
                 href="#extension"
                 onClick={openExtensionAuth}
-                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs border border-white/15 transition-colors flex items-center justify-center gap-2"
+                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white hover:bg-[#F8FAFF] text-[#111827] font-semibold text-sm border border-[#111827]/10 transition-colors flex items-center justify-center gap-2"
               >
-                <Puzzle className="w-4 h-4 text-[#79bdff]" />
-                <span>Download Chrome Extension</span>
+                <Puzzle className="w-4 h-4 text-[#2142E7]" />
+                <span>Download Chrome extension</span>
               </a>
             </div>
           </section>
 
-          {/* Semantic Footer */}
-          <footer className="pt-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+          {/* Footer */}
+          <footer className="pt-8 border-t border-[#111827]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#4B5563]">
             <div className="flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded-lg bg-blue-600 flex items-center justify-center text-white">
+              <div className="w-6 h-6 rounded-lg bg-[#2142E7] flex items-center justify-center text-white">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
                 </svg>
               </div>
-              <span className="font-bold text-white">ApplyRecall</span>
-              <span>— Autonomous Job Application Memory</span>
+              <span className="font-bold text-[#111827]">ApplyRecall</span>
+              <span>— Autonomous job application memory</span>
             </div>
 
             <div className="flex items-center gap-4 text-xs">
-              <a href="#features" className="hover:text-white transition-colors">Features</a>
-              <a href="#security" className="hover:text-white transition-colors">Security</a>
-              <a href="#faq" className="hover:text-white transition-colors">FAQ</a>
-              <Link href="/extension" className="hover:text-white transition-colors">Extension</Link>
-              <a href="#signin" onClick={openSignIn} className="hover:text-white transition-colors">Sign In</a>
+              <a href="#features" className="hover:text-[#111827] transition-colors">Features</a>
+              <a href="#security" className="hover:text-[#111827] transition-colors">Security</a>
+              <a href="#faq" className="hover:text-[#111827] transition-colors">FAQ</a>
+              <Link href="/extension" className="hover:text-[#111827] transition-colors">Extension</Link>
+              <a href="#signin" onClick={openSignIn} className="hover:text-[#111827] transition-colors">Sign in</a>
             </div>
 
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-[#70747D]">
               &copy; {new Date().getFullYear()} ApplyRecall. All rights reserved.
             </p>
           </footer>

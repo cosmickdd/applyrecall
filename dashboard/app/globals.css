@@ -33,6 +33,12 @@ body {
   background: #9CA3AF;
 }
 
+/* Editorial serif used by the landing page headings (Source Serif 4) */
+.font-editorial {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-weight: 400;
+}
+
 /* Tabular numbers for dates and metrics */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
