@@ -8,12 +8,13 @@
 
 | Field | Current State |
 | --- | --- |
-| **Active Phase** | **Phase 1 Complete** — Ready for **Phase 2: Smart Answer Matching, Tailoring & Self-Learning Autofill** |
-| **Last Completed Work** | Phase 1: Unified Gemini `generate_json` brain (`ai.py`), AI + regex hybrid resume parser + starter Answer Library generation (`resume_parser.py`), atomic `POST /api/profile/resume-onboard` (`profile.py`), 1-click **"Save All to My Vault"** preview UI (`profile/page.tsx`), and 4 new tests |
-| **Latest Code Commit** | Updated on push of Phase 1 (`test_phase1_ai_onboarding.py` + Phase 1 implementation) |
+| **Active Phase** | **Phase 2 Complete** — Ready for **Phase 3: Pre-Apply Fit Check, Referral DM, Interview Prep & NL Telegram** |
+| **Last Completed Work** | Phase 2: Gemini answer tailoring (`POST /api/answers/tailor`), self-learning upsert (`POST /api/answers/learn`), unknown ATS field mapping (`POST /api/profile/map-fields`), Chrome extension **Tailor** button + submission edit capture, rebuilt `applyrecall-extension.zip`, and 4 new Phase 2 tests |
+| **Latest Code Commit** | Updated on push of Phase 2 (`test_phase2_smart_answers.py` + Phase 2 implementation) |
 | **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
-| **Backend Tests (`pytest`)** | **7 passed in 1.84s** (`tests/test_phase1_ai_onboarding.py`, `tests/test_contact_move.py`, `tests/test_outreach_contact.py` via `.\venv\Scripts\pytest.exe`) |
-| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 2**: `POST /api/answers/tailor` + `POST /api/profile/map-fields` + Chrome extension inline Tailor & edit capture |
+| **Extension Prompt Tests** | `node scripts/test_extension_prompt_rules.js` — **PASSED** (`all project prompt cases passed`) |
+| **Backend Tests (`pytest`)** | **11 passed in 1.14s** (`test_phase1_ai_onboarding.py`, `test_phase2_smart_answers.py`, `test_contact_move.py`, `test_outreach_contact.py`) |
+| **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 3**: `POST /api/applications/fit-check`, Referral DM generator, `POST /api/applications/{id}/prep`, and NL Telegram |
 
 ---
 
@@ -64,10 +65,12 @@ Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · 
 - [x] Update `dashboard/app/profile/page.tsx` with **"Review Resume Extraction"** + 1-click **"Save All to My Vault"** preview UI.
 - [x] Write & pass unit/integration tests (`backend/tests/test_phase1_ai_onboarding.py` — 4/4 passed).
 
-### Phase 2 — Smart Answer Matching, Tailoring & Self-Learning Autofill
-- [ ] Add `POST /api/answers/tailor` in `backend/app/routers/answers.py` (uses `matching.py` first, then Gemini tailoring).
-- [ ] Add `POST /api/profile/map-fields` for unknown ATS field labels.
-- [ ] Add inline **"✨ Tailor"** UI + edit-capture learning loop in `extension/content.js` & `extension/popup.js`.
+### Phase 2 — Smart Answer Matching, Tailoring & Self-Learning Autofill *(Completed)*
+- [x] Add `POST /api/answers/tailor` in `backend/app/routers/answers.py` (uses `matching.py` first for exact recall, then `ai.tailor_answer_with_ai` respecting `max_chars`/`max_words`).
+- [x] Add `POST /api/answers/learn` upsert endpoint in `backend/app/routers/answers.py` to capture edited/newly written essays without duplicates.
+- [x] Add `POST /api/profile/map-fields` in `backend/app/routers/profile.py` (rule-based + Gemini mapping for unfamiliar ATS labels).
+- [x] Add **Tailor** action + field mapping + self-learning edit capture in `extension/content.js`, `extension/background.js`, `extension/popup.js`, `extension/popup.css`, and rebuilt `dashboard/public/applyrecall-extension.zip`.
+- [x] Verify Phase 2 tests (`backend/tests/test_phase2_smart_answers.py` — 4/4 passed; `scripts/test_extension_prompt_rules.js` — passed).
 
 ### Phase 3 — Fit Check, Referral DM, Interview Prep & NL Telegram
 - [ ] Add `POST /api/applications/fit-check` + compact Fit Card in `extension/popup.js`.

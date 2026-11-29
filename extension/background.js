@@ -27,6 +27,7 @@ function frameTask(payload) {
   if (payload.action === "inspect") return api.inspect();
   if (payload.action === "fill") return api.fill(payload);
   if (payload.action === "fillSingle") return api.fillSingle(payload);
+  if (payload.action === "captureEssays") return api.captureEssays ? api.captureEssays() : [];
   return null;
 }
 
@@ -135,6 +136,14 @@ async function aggregate(tabId, payload) {
     return hit ? hit.result : { success: false };
   }
 
+  if (payload.action === "captureEssays") {
+    const collected = [];
+    frames.forEach(({ result }) => {
+      if (Array.isArray(result)) collected.push(...result);
+    });
+    return collected;
+  }
+
   return null;
 }
 
@@ -169,6 +178,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     }
     sendResponse({ cleared: false });
+  } else if (message.type === "LEARNED_ANSWERS_CAPTURED") {
+    if (tabId && Array.isArray(message.answers) && message.answers.length > 0) {
+      const key = `tab_${tabId}_learned_answers`;
+      chrome.storage.local.set({ [key]: message.answers.slice(0, 12) }, () => {
+        sendResponse({ saved: true, count: message.answers.length });
+      });
+      return true;
+    }
+    sendResponse({ saved: false });
   } else if (message.type === "AGGREGATE") {
     if (!tabId || !message.payload) {
       sendResponse(null);

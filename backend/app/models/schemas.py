@@ -342,3 +342,40 @@ class ResumeOnboardRequest(BaseModel):
     experiences: List[ExperienceCreate] = Field(default_factory=list)
     projects: List[ProjectCreate] = Field(default_factory=list)
     starter_answers: List[StarterAnswerItem] = Field(default_factory=list)
+
+
+class AnswerTailorRequest(BaseModel):
+    question: str
+    company: Optional[str] = None
+    role: Optional[str] = None
+    job_description: Optional[str] = None
+    max_chars: Optional[int] = None
+    max_words: Optional[int] = None
+
+
+class AnswerTailorResponse(BaseModel):
+    tailored: bool
+    answer: Optional[str] = None
+    matched_answer_id: Optional[str] = None
+    mode: str = "none"  # "recalled", "adapted", "drafted", "none"
+    ai_generated: bool = False
+    model: str = "none"
+    explanation: Optional[str] = None
+
+
+class AnswerLearnRequest(BaseModel):
+    question: str
+    answer: str
+    company: Optional[str] = None
+    role: Optional[str] = None
+    tags: Optional[str] = "learned"
+
+
+class FieldMapRequest(BaseModel):
+    labels: List[str] = Field(default_factory=list)
+
+
+class FieldMapResponse(BaseModel):
+    mappings: Dict[str, str] = Field(default_factory=dict)
+    ai_enhanced: bool = False
+    model: str = "rule-based"

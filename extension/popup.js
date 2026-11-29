@@ -345,20 +345,35 @@ document.addEventListener("DOMContentLoaded", async () => {
       body.appendChild(answer);
       row.appendChild(body);
 
+      const actions = document.createElement("div");
+      actions.className = "q-actions";
+
+      const tailorBtn = document.createElement("button");
+      tailorBtn.className = "btn btn-primary btn-sm";
+      tailorBtn.textContent = "Tailor";
+      tailorBtn.title = "Fill with a tailored answer from your Answer Library & Profile";
+
       const action = document.createElement("button");
       action.className = "btn btn-quiet btn-sm";
       const alreadySaved = context.savedPrompts.has(field.prompt);
       const hasAnswer = !!(field.currentValue || "").trim();
       action.textContent = alreadySaved ? "Saved" : hasAnswer ? "Save" : "Write";
       action.disabled = alreadySaved;
+
+      tailorBtn.addEventListener("click", async () => {
+        await tailorDetectedAnswer(field, tailorBtn, answer, action);
+      });
       action.addEventListener("click", async () => {
-        if (hasAnswer) {
+        if ((field.currentValue || "").trim()) {
           await saveDetectedAnswer(field, action);
         } else {
           openManualAnswer(field.prompt);
         }
       });
-      row.appendChild(action);
+
+      actions.appendChild(tailorBtn);
+      actions.appendChild(action);
+      row.appendChild(actions);
 
       detectedQuestionsList.appendChild(row);
     });
@@ -443,6 +458,61 @@ document.addEventListener("DOMContentLoaded", async () => {
     return "general";
   }
 
+  async function tailorDetectedAnswer(field, tailorBtn, answerEl, saveBtn) {
+    const company = context.job ? context.job.company : null;
+    const role = context.job ? context.job.position : null;
+    const jobDescription = context.job ? context.job.description : null;
+
+    tailorBtn.disabled = true;
+    tailorBtn.textContent = "Drafting…";
+
+    try {
+      const response = await apiFetch("/answers/tailor", {
+        method: "POST",
+        body: JSON.stringify({
+          question: field.prompt,
+          company,
+          role,
+          job_description: jobDescription,
+          max_chars: field.maxChars || null
+        })
+      });
+      if (!response.ok) throw new Error("Could not tailor answer.");
+      const data = await response.json();
+      if (!data.tailored || !data.answer) {
+        showToast(data.explanation || "No matching info in your vault yet. Write it once and Save.", "error");
+        openManualAnswer(field.prompt);
+        return;
+      }
+
+      const filled = await sendAggregate(activeTabId, {
+        action: "fillSingle",
+        fieldId: field.id,
+        fieldName: field.name,
+        prompt: field.prompt,
+        value: data.answer
+      });
+
+      if (filled && filled.success) {
+        field.currentValue = data.answer;
+        if (answerEl) answerEl.textContent = data.answer;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Save";
+        }
+        tailorBtn.textContent = data.mode === "recalled" ? "Filled ✓" : "Tailored ✓";
+        showToast(data.ai_generated ? "Tailored from your vault and filled on the page." : "Filled from your Answer Library.");
+      } else {
+        showToast("Drafted, but could not locate that box on the page.", "error");
+      }
+    } catch (error) {
+      showToast(error.message || "Could not tailor answer.", "error");
+    } finally {
+      tailorBtn.disabled = false;
+      if (tailorBtn.textContent === "Drafting…") tailorBtn.textContent = "Tailor";
+    }
+  }
+
   async function saveDetectedAnswer(field, button) {
     const scope = autoScopeFor(field.prompt);
     const company = context.job ? context.job.company : null;
@@ -452,16 +522,27 @@ document.addEventListener("DOMContentLoaded", async () => {
     button.textContent = "Saving…";
 
     try {
-      const response = await apiFetch("/answers", {
+      const endpoint = scope === "general" ? "/answers/learn" : "/answers";
+      const payload = scope === "general"
+        ? {
+            question: field.prompt,
+            answer: (field.currentValue || "").trim(),
+            company,
+            role,
+            tags: "learned"
+          }
+        : {
+            question: field.prompt,
+            answer: (field.currentValue || "").trim(),
+            scope,
+            company: scope === "company" ? company : null,
+            role: scope === "application" ? role : null,
+            tags: scope
+          };
+
+      const response = await apiFetch(endpoint, {
         method: "POST",
-        body: JSON.stringify({
-          question: field.prompt,
-          answer: (field.currentValue || "").trim(),
-          scope,
-          company: scope === "company" ? company : null,
-          role: scope === "application" ? role : null,
-          tags: scope
-        })
+        body: JSON.stringify(payload)
       });
 
       if (!response.ok) {
@@ -471,7 +552,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       context.savedPrompts.add(field.prompt);
       button.textContent = "Saved";
-      showToast(scope === "company" ? "Saved for this company." : "Saved for any application.");
+      showToast(scope === "company" ? "Saved for this company." : "Saved to your Answer Library.");
     } catch (error) {
       button.disabled = false;
       button.textContent = "Save";
@@ -651,25 +732,51 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const company = context.job ? context.job.company : "";
       const role = context.job ? context.job.position : "";
+      const jobDescription = context.job ? context.job.description : "";
       const matchedAnswers = [];
+      const scalarPrompts = [];
 
       for (const field of context.fields) {
-        if (!field.isLongText || !field.prompt) continue;
+        if (!field.prompt) continue;
+        if (!field.isLongText) {
+          scalarPrompts.push(field.prompt);
+          continue;
+        }
         try {
-          const response = await apiFetch("/answers/match", {
+          const response = await apiFetch("/answers/tailor", {
             method: "POST",
-            body: JSON.stringify({ question: field.prompt, company, role })
+            body: JSON.stringify({
+              question: field.prompt,
+              company,
+              role,
+              job_description: jobDescription,
+              max_chars: field.maxChars || null
+            })
           });
           if (!response.ok) continue;
           const match = await response.json();
-          if (match.matched && match.answer) {
+          if (match.tailored && match.answer) {
             matchedAnswers.push({
               fieldId: field.id,
               fieldName: field.name,
               prompt: field.prompt,
-              questionTitle: match.answer.question,
-              answerText: match.answer.answer
+              questionTitle: field.prompt,
+              answerText: match.answer
             });
+          }
+        } catch (_) {}
+      }
+
+      let fieldMappings = {};
+      if (scalarPrompts.length > 0) {
+        try {
+          const mapRes = await apiFetch("/profile/map-fields", {
+            method: "POST",
+            body: JSON.stringify({ labels: scalarPrompts.slice(0, 25) })
+          });
+          if (mapRes.ok) {
+            const mapData = await mapRes.json();
+            fieldMappings = mapData.mappings || {};
           }
         } catch (_) {}
       }
@@ -696,6 +803,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         action: "fill",
         profile: context.profile,
         matchedAnswers,
+        fieldMappings,
         experiences,
         projects,
         forceOverwrite: fillMode === "replace"
@@ -813,14 +921,47 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (stateSubmission) stateSubmission.classList.add("hidden");
       if (tabSubmitKey) chrome.storage.local.remove([tabSubmitKey]);
       chrome.runtime.sendMessage({ type: "CLEAR_SUBMISSION_FLAG", tabId: activeTabId });
+
+      // Self-learning capture: persist any edited or newly written essays back to Answer Library.
+      let learnedCount = 0;
+      try {
+        const learnedKey = activeTabId ? `tab_${activeTabId}_learned_answers` : null;
+        const stored = learnedKey ? await new Promise((r) => chrome.storage.local.get([learnedKey], r)) : {};
+        let essays = (learnedKey && Array.isArray(stored[learnedKey])) ? stored[learnedKey] : [];
+        if (essays.length === 0 && activeTabId) {
+          const liveEssays = await sendAggregate(activeTabId, { action: "captureEssays" });
+          if (Array.isArray(liveEssays)) essays = liveEssays;
+        }
+        const companyName = context.job && context.job.company ? context.job.company : null;
+        const roleName = context.job && context.job.position ? context.job.position : null;
+        for (const item of essays.slice(0, 6)) {
+          if (!item || !item.question || !item.answer || item.answer.length < 15) continue;
+          const learnRes = await apiFetch("/answers/learn", {
+            method: "POST",
+            body: JSON.stringify({
+              question: item.question,
+              answer: item.answer,
+              company: companyName,
+              role: roleName,
+              tags: "learned"
+            })
+          });
+          if (learnRes.ok) learnedCount += 1;
+        }
+        if (learnedKey) chrome.storage.local.remove([learnedKey]);
+      } catch (_) {}
+
       await trackCurrentJob({ silent: true });
       const contactNote = contacts.length
         ? ` ${contacts.length} contact${contacts.length === 1 ? "" : "s"} saved.`
         : "";
+      const learnedNote = learnedCount > 0
+        ? ` ${learnedCount} answer${learnedCount === 1 ? "" : "s"} saved to Answer Library.`
+        : "";
       showToast(
         reminderCheck && reminderCheck.checked
-          ? `Marked as applied. 3 follow-ups scheduled.${contactNote}`
-          : `Marked as applied.${contactNote}`
+          ? `Marked as applied. 3 follow-ups scheduled.${contactNote}${learnedNote}`
+          : `Marked as applied.${contactNote}${learnedNote}`
       );
     } catch (_) {
       showToast("Could not confirm this application.", "error");

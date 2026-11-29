@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from typing import Dict, Any, List
 from app.database import get_db, now_iso, new_uuid, db_transaction
 from app.routers.auth import get_current_user_id, ensure_profile_exists
+from app.services import ai
 from app.services.resume_parser import (
     FIELD_ORDER,
     MAX_RESUME_BYTES,
@@ -16,6 +17,8 @@ from app.models.schemas import (
     ProjectCreate,
     ProjectResponse,
     ResumeOnboardRequest,
+    FieldMapRequest,
+    FieldMapResponse,
 )
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -232,6 +235,61 @@ async def resume_onboard(
         "answers_added": answers_added,
         **full_profile,
     }
+
+
+def _rule_based_field_map(labels: List[str]) -> Dict[str, str]:
+    rules = (
+        (("first name", "given name", "forename"), "first_name"),
+        (("last name", "family name", "surname"), "last_name"),
+        (("full name", "your name", "candidate name", "applicant name"), "full_name"),
+        (("email", "e-mail"), "email"),
+        (("phone", "mobile", "contact number", "whatsapp"), "phone"),
+        (("current location", "current city", "base location", "hometown", "city"), "city"),
+        (("country", "nationality"), "country"),
+        (("university", "college", "institute", "school", "alma mater"), "college"),
+        (("degree", "qualification", "highest education"), "degree"),
+        (("major", "branch", "stream", "specialization", "discipline"), "branch"),
+        (("graduation", "passing year", "passout", "batch"), "graduation_year"),
+        (("linkedin",), "linkedin_url"),
+        (("github", "git hub"), "github_url"),
+        (("portfolio", "personal site", "website", "blog"), "portfolio_url"),
+    )
+    mapped: Dict[str, str] = {}
+    for raw in labels:
+        lbl = (raw or "").strip()
+        low = lbl.lower()
+        if not low:
+            continue
+        for needles, key in rules:
+            if any(n in low for n in needles):
+                mapped[lbl] = key
+                break
+    return mapped
+
+
+@router.post("/map-fields", response_model=FieldMapResponse)
+async def map_unknown_form_fields(
+    req: FieldMapRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Maps unfamiliar ATS field labels to standard ApplyRecall profile keys."""
+    labels = [str(l).strip()[:120] for l in (req.labels or []) if str(l).strip()][:25]
+    if not labels:
+        return FieldMapResponse(mappings={}, ai_enhanced=False, model="rule-based")
+
+    rule_map = _rule_based_field_map(labels)
+    remaining = [lbl for lbl in labels if lbl not in rule_map]
+
+    if remaining and ai.is_configured():
+        ai_res = await ai.map_unknown_fields_with_ai(remaining)
+        if ai_res:
+            ai_map, model_used = ai_res
+            valid_keys = set(FIELD_ORDER) | {"full_name"}
+            clean_ai = {k: v for k, v in ai_map.items() if v in valid_keys}
+            merged = {**rule_map, **clean_ai}
+            return FieldMapResponse(mappings=merged, ai_enhanced=True, model=model_used)
+
+    return FieldMapResponse(mappings=rule_map, ai_enhanced=False, model="rule-based")
 
 @router.post("/experiences", response_model=ExperienceResponse)
 async def add_experience(

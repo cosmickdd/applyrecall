@@ -481,6 +481,207 @@ async def extract_resume_with_ai(resume_text: str) -> Optional[Dict[str, Any]]:
     }
 
 
+TAILOR_SYSTEM_INSTRUCTION = (
+    "You help job applicants answer application essay questions in their own voice. "
+    "Use ONLY facts from the user's saved answers, profile, experiences, and projects provided in the context. "
+    "NEVER invent employers, skills, metrics, graduation dates, GPA, or achievements. "
+    "No emojis, no clichés like 'thrilled to apply', and strictly respect any character or word limit."
+)
+
+TAILOR_RESPONSE_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "answer": {"type": "STRING"},
+        "matched_answer_id": {"type": "STRING"},
+        "mode": {"type": "STRING"},
+        "explanation": {"type": "STRING"},
+    },
+    "required": ["answer", "mode", "explanation"],
+}
+
+MAPPABLE_PROFILE_KEYS = (
+    "first_name",
+    "last_name",
+    "full_name",
+    "email",
+    "phone",
+    "city",
+    "country",
+    "college",
+    "degree",
+    "branch",
+    "graduation_year",
+    "linkedin_url",
+    "github_url",
+    "portfolio_url",
+    "summary",
+    "ignore",
+)
+
+FIELD_MAP_SYSTEM_INSTRUCTION = (
+    "Map unfamiliar job-application form field labels to the closest standard profile key. "
+    f"Valid keys are ONLY: {', '.join(MAPPABLE_PROFILE_KEYS)}. "
+    "If a label asks for salary/CTC, EEO/demographic info, passwords, or anything not in the valid keys, map it to 'ignore'."
+)
+
+FIELD_MAP_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "mappings": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "label": {"type": "STRING"},
+                    "profile_key": {"type": "STRING"},
+                },
+                "required": ["label", "profile_key"],
+            },
+        }
+    },
+    "required": ["mappings"],
+}
+
+
+async def tailor_answer_with_ai(
+    *,
+    question: str,
+    company: Optional[str] = None,
+    position: Optional[str] = None,
+    job_description: Optional[str] = None,
+    max_chars: Optional[int] = None,
+    max_words: Optional[int] = None,
+    answers_pool: Optional[List[Dict[str, Any]]] = None,
+    profile: Optional[Dict[str, Any]] = None,
+    experiences: Optional[List[Dict[str, Any]]] = None,
+    projects: Optional[List[Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Selects/adapts a saved answer or drafts a grounded response for an unseen prompt."""
+    if not is_configured() or not (question or "").strip():
+        return None
+
+    compact_answers = [
+        {
+            "id": str(a.get("id") or ""),
+            "question": str(a.get("question") or "")[:200],
+            "answer": str(a.get("answer") or "")[:900],
+            "scope": a.get("scope") or "general",
+            "company": a.get("company"),
+        }
+        for a in (answers_pool or [])[:15]
+    ]
+    compact_profile = {
+        k: (profile or {}).get(k)
+        for k in ("full_name", "college", "degree", "branch", "graduation_year", "city", "country", "summary")
+        if (profile or {}).get(k)
+    }
+    compact_exp = [
+        {
+            "company": e.get("company"),
+            "position": e.get("position"),
+            "description": str(e.get("description") or "")[:400],
+        }
+        for e in (experiences or [])[:5]
+    ]
+    compact_proj = [
+        {
+            "name": p.get("name"),
+            "technologies": p.get("technologies"),
+            "description": str(p.get("description") or "")[:400],
+        }
+        for p in (projects or [])[:5]
+    ]
+
+    length_rules: List[str] = []
+    if max_words and max_words > 0:
+        length_rules.append(f"Keep strictly under {max_words} words.")
+    if max_chars and max_chars > 0:
+        length_rules.append(f"Keep strictly under {max_chars} characters.")
+    if not length_rules:
+        length_rules.append("Keep concise (75-150 words).")
+
+    context = {
+        "question": question.strip()[:500],
+        "target_company": (company or "").strip() or None,
+        "target_role": (position or "").strip() or None,
+        "job_description_excerpt": (job_description or "").strip()[:2500] or None,
+        "saved_answers": compact_answers,
+        "profile": compact_profile,
+        "experiences": compact_exp,
+        "projects": compact_proj,
+    }
+    prompt = (
+        "Answer this job-application question using ONLY the provided applicant context.\n"
+        "If one of `saved_answers` already fits semantically, adapt it lightly for the target company/role "
+        "(mode='adapted') and include its `id` as `matched_answer_id`. Otherwise draft a grounded first-person "
+        "answer from profile/experiences/projects (mode='drafted', matched_answer_id='').\n"
+        f"Length constraint: {' '.join(length_rules)}\n"
+        f"Context (JSON): {json.dumps(context, ensure_ascii=False)}"
+    )
+
+    result = await generate_json(
+        system_instruction=TAILOR_SYSTEM_INSTRUCTION,
+        prompt=prompt,
+        response_schema=TAILOR_RESPONSE_SCHEMA,
+        temperature=0.35,
+        max_output_tokens=1000,
+    )
+    if not result:
+        return None
+
+    parsed, model_used = result
+    answer_text = _clean_ai_str(parsed.get("answer"), 4000)
+    if not answer_text:
+        return None
+    if max_chars and max_chars > 0 and len(answer_text) > max_chars:
+        answer_text = answer_text[:max_chars].rsplit(" ", 1)[0].strip() or answer_text[:max_chars]
+
+    mode = _clean_ai_str(parsed.get("mode"), 30).lower()
+    if mode not in {"adapted", "drafted", "recalled"}:
+        mode = "adapted" if _clean_ai_str(parsed.get("matched_answer_id"), 80) else "drafted"
+
+    return {
+        "answer": answer_text,
+        "matched_answer_id": _clean_ai_str(parsed.get("matched_answer_id"), 80) or None,
+        "mode": mode,
+        "explanation": _clean_ai_str(parsed.get("explanation"), 200) or "Tailored from your vault",
+        "model": model_used,
+    }
+
+
+async def map_unknown_fields_with_ai(labels: List[str]) -> Optional[Tuple[Dict[str, str], str]]:
+    """Maps unseen form field labels to valid ApplyRecall profile keys."""
+    clean_labels = [str(lbl).strip()[:120] for lbl in (labels or []) if str(lbl).strip()][:25]
+    if not clean_labels or not is_configured():
+        return None
+
+    prompt = (
+        "Map each form field label to one valid profile_key (or 'ignore').\n"
+        f"Labels: {json.dumps(clean_labels, ensure_ascii=False)}"
+    )
+    result = await generate_json(
+        system_instruction=FIELD_MAP_SYSTEM_INSTRUCTION,
+        prompt=prompt,
+        response_schema=FIELD_MAP_SCHEMA,
+        temperature=0.0,
+        max_output_tokens=800,
+    )
+    if not result:
+        return None
+
+    parsed, model_used = result
+    mapped: Dict[str, str] = {}
+    allowed = set(MAPPABLE_PROFILE_KEYS)
+    for item in parsed.get("mappings") or []:
+        if not isinstance(item, dict):
+            continue
+        lbl = _clean_ai_str(item.get("label"), 120)
+        key = _clean_ai_str(item.get("profile_key"), 40)
+        if lbl and key in allowed and key != "ignore":
+            mapped[lbl] = key
+    return mapped, model_used
+
+
 async def generate_email_draft(
     *,
     kind: str = "follow_up",

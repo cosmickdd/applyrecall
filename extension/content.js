@@ -493,6 +493,10 @@
       const isContentEditable = el.getAttribute("contenteditable") === "true";
       const isLongText = isContentEditable || el.tagName.toLowerCase() === "textarea" || (el.type === "text" && (prompt.length > 30 || (el.rows && el.rows > 2)));
       const currentValue = readValue(el);
+      const rawMaxLen = el.getAttribute("maxlength");
+      const maxChars = rawMaxLen && /^\d+$/.test(rawMaxLen) && parseInt(rawMaxLen, 10) > 0
+        ? parseInt(rawMaxLen, 10)
+        : null;
 
       const fieldInfo = {
         id: el.id || "",
@@ -500,6 +504,7 @@
         type: elementType(el),
         prompt: prompt,
         isLongText: isLongText,
+        maxChars: maxChars,
         currentValue: currentValue,
         hasValue: currentValue.length > 0
       };
@@ -1522,9 +1527,11 @@
     return result;
   }
 
+  const autofilledEssayCache = new Map();
+
   // 9. Execute Smart Autofill with Protection for Existing Content
   async function executeAutofill(payload) {
-    const { profile, matchedAnswers, forceOverwrite } = payload || {};
+    const { profile, matchedAnswers, fieldMappings, forceOverwrite } = payload || {};
     const result = { filledCount: 0, skippedCount: 0, filledDetails: [], skippedDetails: [] };
     if (!profile) return result;
 
@@ -1759,6 +1766,16 @@
         matchedLabel = savedAnswer.questionTitle || "Saved Answer";
       }
 
+      // 16. Fallback to AI-mapped profile field labels for unfamiliar ATS prompts
+      if (!fillVal && fieldMappings && prompt) {
+        const rawPrompt = getFieldPrompt(el).trim();
+        const mappedKey = fieldMappings[rawPrompt] || fieldMappings[prompt];
+        if (mappedKey && profile[mappedKey]) {
+          fillVal = profile[mappedKey];
+          matchedLabel = rawPrompt || mappedKey;
+        }
+      }
+
       if (!fillVal) continue;
 
       // Safe check: do NOT overwrite non-empty fields unless forceOverwrite is enabled
@@ -1777,6 +1794,9 @@
       if (success) {
         result.filledCount++;
         result.filledDetails.push({ label: matchedLabel, value: fillVal });
+        if ((el.tagName === "TEXTAREA" || isContentEditable) && prompt) {
+          autofilledEssayCache.set(el, { prompt: getFieldPrompt(el).trim(), filledValue: fillVal });
+        }
       }
     }
 
@@ -1798,13 +1818,45 @@
     if (!el && prompt) {
       el = deepQueryAll("[aria-label]").find((candidate) => candidate.getAttribute("aria-label") === prompt) || null;
     }
+    if (!el && prompt) {
+      const targetPrompt = prompt.trim().toLowerCase();
+      el = deepQueryAll(FIELD_SELECTOR).find((candidate) =>
+        isVisible(candidate) && getFieldPrompt(candidate).trim().toLowerCase() === targetPrompt
+      ) || null;
+    }
     if (!el) return { success: false };
 
     const combobox = getComboboxTrigger(el);
     const success = combobox
       ? await fillCombobox(combobox, el, value)
       : setNativeValue(el, value);
+    if (success && (el.tagName === "TEXTAREA" || el.getAttribute("contenteditable") === "true") && prompt) {
+      autofilledEssayCache.set(el, { prompt: prompt.trim(), filledValue: value });
+    }
     return { success };
+  }
+
+  function captureEditedEssays() {
+    const captured = [];
+    const seenPrompts = new Set();
+    for (const el of deepQueryAll(FIELD_SELECTOR)) {
+      if (!isFillableField(el) || !isVisible(el)) continue;
+      const isContentEditable = el.getAttribute("contenteditable") === "true";
+      if (el.tagName !== "TEXTAREA" && !isContentEditable) continue;
+
+      const prompt = getFieldPrompt(el).trim();
+      const current = readValue(el).trim();
+      if (!prompt || current.length < 15) continue;
+
+      const tracked = autofilledEssayCache.get(el);
+      const wasEditedOrNew = !tracked || tracked.filledValue.trim() !== current;
+      const key = prompt.toLowerCase();
+      if (wasEditedOrNew && !seenPrompts.has(key)) {
+        seenPrompts.add(key);
+        captured.push({ question: prompt, answer: current });
+      }
+    }
+    return captured.slice(0, 10);
   }
 
   // 10. Monitor Form Submission
@@ -1815,6 +1867,10 @@
         el.tagName !== "BUTTON" && el.type !== "submit" && el.type !== "hidden"
       );
       if (inputs.length >= 2) {
+        const learned = captureEditedEssays();
+        if (learned.length > 0) {
+          chrome.runtime.sendMessage({ type: "LEARNED_ANSWERS_CAPTURED", answers: learned });
+        }
         chrome.runtime.sendMessage({ type: "APPLICATION_SUBMIT_DETECTED" });
       }
     }
@@ -1826,6 +1882,7 @@
     inspect: inspectPageFormFields,
     fill: (payload) => executeAutofill(payload || {}),
     fillSingle: (payload) => fillSingleField(payload || {}),
+    captureEssays: captureEditedEssays,
   };
 
   // 12. Chrome Runtime Message Listener (single-frame fallback / manual actions)
