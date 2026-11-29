@@ -228,7 +228,7 @@ async def move_contact(
     cursor = await conn.execute(
         """
         UPDATE outreach_messages SET contact_id = ?, updated_at = ?
-        WHERE user_id = ? AND status = 'scheduled' AND (contact_id IS NULL OR contact_id = '')
+        WHERE user_id = ? AND status = 'scheduled' AND contact_id IS NULL
           AND application_id IN (
               SELECT id FROM applications WHERE user_id = ? AND lower(company) = ?
           )

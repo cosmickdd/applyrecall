@@ -13,7 +13,7 @@
 | **Latest Code Commit** | Updated on push of Phase 2 (`test_phase2_smart_answers.py` + Phase 2 implementation) |
 | **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
 | **Extension Prompt Tests** | `node scripts/test_extension_prompt_rules.js` — **PASSED** (`all project prompt cases passed`) |
-| **Backend Tests (`pytest`)** | **11 passed in 1.14s** (`test_phase1_ai_onboarding.py`, `test_phase2_smart_answers.py`, `test_contact_move.py`, `test_outreach_contact.py`) |
+| **Backend Tests (`pytest`)** | **46 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
 | **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 3**: `POST /api/applications/fit-check`, Referral DM generator, `POST /api/applications/{id}/prep`, and NL Telegram |
 
 ---
@@ -95,6 +95,7 @@ Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · 
 | 2026-11-29 | Overview Modal | "Add a job application" modal was transparent with background text bleeding through | `bg-card`, `bg-muted`, `text-foreground`, `border-border` were missing in `tailwind.config.js` | **Resolved** (`ec67b99`): added surface tokens to `tailwind.config.js` + styled modal with Apple Liquid Glass CSS |
 | 2026-11-29 | Auth UX | Login/Signup showed `"Supabase authentication is not configured. Please set NEXT_PUBLIC_SUPABASE_URL..."` | Raw developer error returned by `auth-context.tsx` when env vars aren't set on Vercel | **Code fixed** (`1bccbaa` shows friendly copy); **Env vars still need to be added in Vercel** |
 | 2026-11-29 | Backend Tests | Local `pytest` check failed when calling bare `pytest` / `.venv` | Venv lives at `backend\venv\Scripts\pytest.exe` (and requires `PYTHONPATH=.` + Postgres test DB) | **Noted**: Use `cd backend; $env:PYTHONPATH="."; .\venv\Scripts\pytest.exe -v` |
+| 2026-11-29 | FollowUpModal (`POST /api/outreach/preview` + `outreach.py`) | Opening Follow-up draft on a `Saved` application showed HTTP 500 (`"Something went wrong on our end..."`) | `outreach.py` compared PostgreSQL `UUID` columns (`contacts.id`, `outreach_messages.contact_id`) to empty string `''` (`COALESCE(?, '')`, `contact_id = ''`) and passed integers `0`/`1` into `ai_generated BOOLEAN` (`create_plan`, `draft_step`); `contacts.py` `move_contact` also checked `contact_id = ''` | **Resolved**: Removed `UUID = ''` comparisons in `outreach.py` & `contacts.py`, switched `ai_generated` params to Python `bool`, added PG type-safety regression test (`test_outreach_contact.py`) |
 
 ---
 

@@ -3,8 +3,9 @@ import uuid
 
 from httpx import ASGITransport, AsyncClient
 
-from app.database import init_db
+from app.database import get_db_context, init_db
 from app.main import app
+from app.services import outreach
 
 DEV_USER_ID = "00000000-0000-0000-0000-000000000001"
 HEADERS = {"Authorization": f"Bearer {DEV_USER_ID}"}
@@ -142,5 +143,81 @@ def test_composer_email_saves_company_contact_and_links_steps():
                 headers=HEADERS,
             )
             assert missing.status_code == 404
+
+    asyncio.run(_run())
+
+
+def test_saved_application_preview_and_postgres_param_types():
+    """Ensures outreach SQL queries never compare UUID columns to '' or pass ints for BOOLEAN."""
+
+    class _PgStrictProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def execute(self, query, parameters=None):
+            params = list(parameters or ())
+            # PostgreSQL rejects UUID comparisons with empty string literals or '' params.
+            assert "COALESCE(?, '')" not in query
+            assert "contact_id = ''" not in query
+            assert "" not in params, f"Empty string param in {query!r}: {params!r}"
+            upper = " ".join(query.split()).upper()
+            if "INSERT INTO OUTREACH_MESSAGES" in upper:
+                assert ", 0," not in upper and ", 1," not in upper
+                bool_params = [p for p in params if isinstance(p, bool)]
+                assert len(bool_params) >= 1, f"Expected bool ai_generated param in {params!r}"
+            if "UPDATE OUTREACH_MESSAGES SET SUBJECT" in upper:
+                # Params order: (subject, body, ai_generated, model, now, outreach_id, user_id)
+                assert type(params[2]) is bool, f"Expected bool ai_generated, got {type(params[2])}"
+            return await self._inner.execute(query, parameters)
+
+        def transaction(self):
+            return self._inner.transaction()
+
+        async def commit(self):
+            return await self._inner.commit()
+
+        async def rollback(self):
+            return await self._inner.rollback()
+
+    async def _run():
+        await init_db()
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            company = f"Michelin Test {uuid.uuid4().hex[:6]}"
+            saved_app = (
+                await client.post(
+                    "/api/applications",
+                    json={"company": company, "position": "UX/UI Designer/Researcher", "status": "Saved"},
+                    headers=HEADERS,
+                )
+            ).json()
+
+            preview = await client.post(
+                "/api/outreach/preview",
+                json={"application_id": saved_app["id"], "kind": "follow_up"},
+                headers=HEADERS,
+            )
+            assert preview.status_code == 200, preview.text
+            data = preview.json()
+            assert data["subject"] and data["body"]
+            assert data["mailto_url"].startswith("mailto:")
+
+        async with get_db_context() as conn:
+            strict = _PgStrictProxy(conn)
+            company2 = f"StrictPgCo {uuid.uuid4().hex[:6]}"
+            app2 = (
+                await (
+                    await strict.execute(
+                        "SELECT id FROM applications WHERE user_id = ? LIMIT 1",
+                        (DEV_USER_ID,),
+                    )
+                ).fetchone()
+            )
+            assert app2 is not None
+            await outreach.best_email_contact(strict, DEV_USER_ID, company2)
+            plan = await outreach.create_plan(strict, DEV_USER_ID, app2["id"], replace=True)
+            assert len(plan) == 3
+            drafted = await outreach.draft_step(strict, DEV_USER_ID, plan[0]["id"], regenerate=True)
+            assert drafted and isinstance(drafted["ai_generated"], bool)
 
     asyncio.run(_run())

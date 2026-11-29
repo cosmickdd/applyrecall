@@ -162,11 +162,16 @@ async def best_email_contact(
     conn, user_id: str, company: str, exclude_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """Picks the person most likely to answer a status follow-up."""
+    params: List[Any] = [user_id, company.strip().lower()]
+    exclude_clause = ""
+    if exclude_id:
+        exclude_clause = "AND id <> ?"
+        params.append(exclude_id)
     cursor = await conn.execute(
-        """
+        f"""
         SELECT * FROM contacts
         WHERE user_id = ? AND lower(company) = ? AND email IS NOT NULL AND email <> ''
-          AND id <> COALESCE(?, '')
+          {exclude_clause}
         ORDER BY CASE kind
                      WHEN 'recruiter' THEN 0
                      WHEN 'hr' THEN 1
@@ -177,7 +182,7 @@ async def best_email_contact(
                  created_at ASC
         LIMIT 1
         """,
-        (user_id, company.strip().lower(), exclude_id or ""),
+        tuple(params),
     )
     row = await cursor.fetchone()
     return dict(row) if row else None
@@ -239,7 +244,7 @@ async def link_contact(
             """
             UPDATE outreach_messages SET contact_id = ?, updated_at = ?
             WHERE user_id = ? AND application_id = ? AND status = 'scheduled'
-              AND (contact_id IS NULL OR contact_id = '')
+              AND contact_id IS NULL
             """,
             (contact["id"], now, user_id, application_id),
         )
@@ -338,11 +343,11 @@ async def create_plan(
                 INSERT INTO outreach_messages (
                     id, user_id, application_id, contact_id, reminder_id, kind, status,
                     due_at, subject, body, ai_generated, model, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, NULL, NULL, 0, NULL, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, NULL, NULL, ?, NULL, ?, ?)
                 """,
                 (
                     outreach_id, user_id, application_id,
-                    contact["id"] if contact else None, reminder_id, kind, due_at, now, now,
+                    contact["id"] if contact else None, reminder_id, kind, due_at, False, now, now,
                 ),
             )
         cursor = await conn.execute("SELECT * FROM outreach_messages WHERE id = ?", (outreach_id,))
@@ -478,7 +483,7 @@ async def draft_step(
         SET subject = ?, body = ?, ai_generated = ?, model = ?, updated_at = ?
         WHERE id = ? AND user_id = ?
         """,
-        (draft["subject"], draft["body"], 1 if draft["ai_generated"] else 0,
+        (draft["subject"], draft["body"], bool(draft["ai_generated"]),
          draft["model"], now, outreach_id, user_id),
     )
     await conn.commit()
