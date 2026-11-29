@@ -1,9 +1,28 @@
 // ApplyRecall Dashboard API Client
 // Supports Supabase JWT or secure device tokens; respects environment configuration.
 
+// Badge counts live in the sidebar; any outreach/reminder mutation tells it to refill.
+export const COUNTS_CHANGED_EVENT = 'applyrecall:counts-changed';
+
+function notifyCountsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(COUNTS_CHANGED_EVENT));
+  }
+}
+
 const API_BASE = typeof window !== 'undefined'
   ? (process.env.NEXT_PUBLIC_API_URL || '/api')
   : (process.env.BACKEND_INTERNAL_URL || 'https://applyrecall.onrender.com/api');
+
+// Query strings must never carry the string "undefined" — the backend would filter on it and return nothing.
+function buildQuery(params?: Record<string, string | undefined | null>): string {
+  const search = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  });
+  const query = search.toString();
+  return query ? `?${query}` : '';
+}
 
 function getAuthHeader(): Record<string, string> {
   if (typeof window !== 'undefined') {
@@ -62,10 +81,8 @@ export const api = {
   getActivity: () => fetcher<any[]>('/dashboard/activity'),
 
   // Applications
-  getApplications: (params?: { search?: string; status?: string; source?: string; sort?: string }) => {
-    const query = new URLSearchParams(params as any).toString();
-    return fetcher<any[]>(`/applications${query ? `?${query}` : ''}`);
-  },
+  getApplications: (params?: { search?: string; status?: string; source?: string; sort?: string }) =>
+    fetcher<any[]>(`/applications${buildQuery(params)}`),
   getApplication: (id: string) => fetcher<any>(`/applications/${id}`),
   createApplication: (data: any) => fetcher<any>('/applications', {
     method: 'POST',
@@ -94,10 +111,8 @@ export const api = {
     }),
 
   // Answers
-  getAnswers: (params?: { scope?: string; search?: string; company?: string }) => {
-    const query = new URLSearchParams(params as any).toString();
-    return fetcher<any[]>(`/answers${query ? `?${query}` : ''}`);
-  },
+  getAnswers: (params?: { scope?: string; search?: string; company?: string }) =>
+    fetcher<any[]>(`/answers${buildQuery(params)}`),
   createAnswer: (data: any) => fetcher<any>('/answers', {
     method: 'POST',
     body: JSON.stringify(data)
@@ -137,10 +152,8 @@ export const api = {
   exportData: () => fetcher<any>('/profile/export'),
 
   // Reminders
-  getReminders: (params?: { status?: string; tab?: string }) => {
-    const query = new URLSearchParams(params as any).toString();
-    return fetcher<any[]>(`/reminders${query ? `?${query}` : ''}`);
-  },
+  getReminders: (params?: { status?: string; tab?: string }) =>
+    fetcher<any[]>(`/reminders${buildQuery(params)}`),
   createReminder: (data: any) => fetcher<any>('/reminders', {
     method: 'POST',
     body: JSON.stringify(data)
@@ -148,16 +161,99 @@ export const api = {
   updateReminder: (id: string, data: any) => fetcher<any>(`/reminders/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(data)
+  }).then((res) => {
+    notifyCountsChanged();
+    return res;
   }),
   snoozeReminder: (id: string, days = 1) => fetcher<any>(`/reminders/${id}/snooze?days=${days}`, {
     method: 'POST'
+  }).then((res) => {
+    notifyCountsChanged();
+    return res;
   }),
   deleteReminder: (id: string) => fetcher<any>(`/reminders/${id}`, {
     method: 'DELETE'
+  }).then((res) => {
+    notifyCountsChanged();
+    return res;
   }),
   checkRemindersNow: () => fetcher<any>('/reminders/check-now', {
     method: 'POST'
+  }).then((res) => {
+    notifyCountsChanged();
+    return res;
   }),
+
+  // Contacts (people you can reach at a company)
+  getContacts: (params?: { company?: string }) =>
+    fetcher<any[]>(`/contacts${buildQuery(params)}`),
+  createContact: (data: any) => fetcher<any>('/contacts', {
+    method: 'POST',
+    body: JSON.stringify(data)
+  }),
+  updateContact: (id: string, data: any) => fetcher<any>(`/contacts/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data)
+  }),
+  moveContact: (id: string, data: { company: string }) => fetcher<any>(`/contacts/${id}/move`, {
+    method: 'POST',
+    body: JSON.stringify(data)
+  }),
+  deleteContact: (id: string) => fetcher<any>(`/contacts/${id}`, {
+    method: 'DELETE'
+  }),
+  extractContacts: (data: { company: string; application_id?: string; contacts: any[] }) =>
+    fetcher<any[]>('/contacts/extract', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+
+  // Follow-up Autopilot
+  getOutreach: (params?: { status?: string }) =>
+    fetcher<any[]>(`/outreach${buildQuery(params)}`),
+  getOutreachStep: (id: string) => fetcher<any>(`/outreach/${id}`),
+  planOutreach: (applicationId: string, opts?: { replace?: boolean; firstDays?: number }) => {
+    const query = new URLSearchParams({
+      replace: String(!!opts?.replace),
+      ...(opts?.firstDays ? { first_days: String(opts.firstDays) } : {})
+    }).toString();
+    return fetcher<any[]>(`/outreach/plan/${applicationId}?${query}`, { method: 'POST' });
+  },
+  getOutreachDraft: (id: string, regenerate = false) =>
+    fetcher<any>(`/outreach/${id}/draft?regenerate=${regenerate}`, { method: 'POST' }),
+  updateOutreachDraft: (id: string, data: { subject?: string; body?: string }) =>
+    fetcher<any>(`/outreach/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  markOutreachSent: (id: string) =>
+    fetcher<any>(`/outreach/${id}/sent`, { method: 'POST' }).then((res) => {
+      notifyCountsChanged();
+      return res;
+    }),
+  skipOutreach: (id: string) =>
+    fetcher<any>(`/outreach/${id}/skip`, { method: 'POST' }).then((res) => {
+      notifyCountsChanged();
+      return res;
+    }),
+  snoozeOutreach: (id: string, days = 3) =>
+    fetcher<any>(`/outreach/${id}/snooze?days=${days}`, { method: 'POST' }).then((res) => {
+      notifyCountsChanged();
+      return res;
+    }),
+  previewOutreachDraft: (data: { application_id: string; kind?: string; contact_id?: string; notes?: string }) =>
+    fetcher<any>('/outreach/preview', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  saveOutreachContact: (data: { application_id: string; email: string; outreach_id?: string | null; name?: string; kind?: string }) =>
+    fetcher<any>('/outreach/contact', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }).then((res) => {
+      notifyCountsChanged();
+      return res;
+    }),
 
   // Pairing & Auth
   generatePairingCode: (deviceType: 'extension' | 'telegram') => fetcher<any>('/auth/pair/generate', {

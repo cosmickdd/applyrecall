@@ -4,7 +4,12 @@ from fastapi import APIRouter, Depends, Request, HTTPException, Header
 from typing import Dict, Any, Optional
 from app.config import settings
 from app.database import get_db, now_iso, db_transaction
-from app.services.telegram_service import handle_telegram_text, send_telegram_message
+from app.services.telegram_service import (
+    answer_callback_query,
+    handle_telegram_callback,
+    handle_telegram_text,
+    send_telegram_message,
+)
 
 logger = logging.getLogger("applyrecall.telegram_router")
 router = APIRouter(prefix="/telegram", tags=["telegram"])
@@ -55,6 +60,33 @@ async def telegram_webhook(
                 " ON CONFLICT(update_id) DO UPDATE SET status = 'processing';",
                 (update_id, now),
             )
+
+    # Inline keyboard buttons on follow-up reminders (draft / sent / snooze)
+    callback = data.get("callback_query")
+    if callback:
+        callback_id = str(callback.get("id") or "")
+        callback_chat = str((callback.get("message") or {}).get("chat", {}).get("id") or "")
+        callback_data = str(callback.get("data") or "")
+        try:
+            reply = await handle_telegram_callback(conn, callback_chat, callback_data)
+            await answer_callback_query(callback_id)
+            if callback_chat:
+                await send_telegram_message(callback_chat, reply)
+            if update_id is not None:
+                async with db_transaction(conn):
+                    await conn.execute(
+                        "UPDATE telegram_processed_updates SET status = 'processed', processed_at = ? WHERE update_id = ?",
+                        (now_iso(), update_id),
+                    )
+        except Exception as e:
+            logger.error(f"Error handling Telegram callback {callback_data}: {e}", exc_info=True)
+            if update_id is not None:
+                async with db_transaction(conn):
+                    await conn.execute(
+                        "UPDATE telegram_processed_updates SET status = 'failed' WHERE update_id = ?",
+                        (update_id,),
+                    )
+        return {"status": "ok"}
 
     message = data.get("message") or data.get("edited_message")
     if not message:

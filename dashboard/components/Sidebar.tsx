@@ -12,10 +12,11 @@ import {
   Send, 
   Puzzle,
   ChevronRight,
-  LogOut
+  LogOut,
+  Sparkles
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, COUNTS_CHANGED_EVENT } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
 const navItems = [
@@ -24,6 +25,7 @@ const navItems = [
   { name: 'Answer Library', href: '/answers', icon: BookOpen },
   { name: 'Chrome Extension', href: '/extension', icon: Puzzle },
   { name: 'My Profile', href: '/profile', icon: User },
+  { name: 'Outreach', href: '/outreach', icon: Sparkles },
   { name: 'Reminders', href: '/reminders', icon: Bell },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
@@ -34,7 +36,14 @@ export default function Sidebar() {
   const { user, profile, signOut } = useAuth();
 
   useEffect(() => {
-    api.getSummary().then(setSummary).catch(() => {});
+    const refresh = () => api.getSummary().then(setSummary).catch(() => {});
+    refresh();
+    window.addEventListener(COUNTS_CHANGED_EVENT, refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener(COUNTS_CHANGED_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, [pathname]);
 
   const displayName = profile?.full_name || user?.user_metadata?.full_name || (user?.email ? user.email.split('@')[0] : 'Alex Morgan');
@@ -85,7 +94,7 @@ export default function Sidebar() {
                   <Icon className={`w-4 h-4 ${isActive ? 'text-brand-blue' : 'text-ink-muted'}`} strokeWidth={2} />
                   <span>{item.name}</span>
                 </div>
-                {item.name === 'Reminders' && summary?.follow_ups_due > 0 && (
+                {item.name === 'Outreach' && summary?.follow_ups_due > 0 && (
                   <span className="bg-brand-blue text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                     {summary.follow_ups_due}
                   </span>

@@ -153,11 +153,21 @@ class ApplicationAnswerResponse(BaseModel):
     source_answer_id: Optional[str] = None
     created_at: str
 
+class ExtractedContact(BaseModel):
+    email: Optional[str] = None
+    name: Optional[str] = None
+    title: Optional[str] = None
+    kind: Optional[str] = None
+    linkedin_url: Optional[str] = None
+
 class ConfirmAppliedRequest(BaseModel):
     applied_at: Optional[str] = None
     create_reminder: bool = True
     reminder_days: int = 7
     used_answers: Optional[List[ApplicationAnswerCreate]] = None
+    hr_email: Optional[str] = None
+    contacts: Optional[List[ExtractedContact]] = None
+    followup_first_days: Optional[int] = None
 
 class ApplicationEventCreate(BaseModel):
     event_type: str
@@ -199,6 +209,9 @@ class ReminderResponse(BaseModel):
     updated_at: Optional[str] = None
     company: Optional[str] = None
     position: Optional[str] = None
+    outreach_id: Optional[str] = None
+    outreach_kind: Optional[str] = None
+    contact_email: Optional[str] = None
 
 # Follow-up Email Schemas
 class FollowUpDraftRequest(BaseModel):
@@ -212,6 +225,66 @@ class FollowUpDraftResponse(BaseModel):
     recipient_email: Optional[str] = None
     mailto_url: str
     gmail_url: str
+
+# Contact Schemas
+class ContactCreate(BaseModel):
+    company: str
+    name: Optional[str] = None
+    title: Optional[str] = None
+    email: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    kind: Optional[str] = None
+    notes: Optional[str] = None
+
+class ContactUpdate(BaseModel):
+    company: Optional[str] = None
+    name: Optional[str] = None
+    title: Optional[str] = None
+    email: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    kind: Optional[str] = None
+    notes: Optional[str] = None
+
+class ContactMoveRequest(BaseModel):
+    company: str
+
+class ContactResponse(BaseModel):
+    id: str
+    user_id: str
+    company: str
+    name: Optional[str] = None
+    title: Optional[str] = None
+    email: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    kind: Optional[str] = None
+    source: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+class ContactExtractRequest(BaseModel):
+    company: str
+    application_id: Optional[str] = None
+    source: Optional[str] = "extension"
+    contacts: List[ExtractedContact] = []
+
+# Follow-up Autopilot Schemas
+class OutreachDraftUpdate(BaseModel):
+    subject: Optional[str] = None
+    body: Optional[str] = None
+
+class OutreachPreviewRequest(BaseModel):
+    application_id: str
+    kind: str = "follow_up"
+    contact_id: Optional[str] = None
+    notes: Optional[str] = None
+
+class OutreachContactRequest(BaseModel):
+    application_id: str
+    email: str
+    name: Optional[str] = None
+    kind: Optional[str] = None
+    outreach_id: Optional[str] = None
 
 # Pairing Schemas
 class GeneratePairingCodeRequest(BaseModel):
@@ -253,3 +326,5 @@ class DashboardSummaryResponse(BaseModel):
     pipeline: Dict[str, int]
     telegram_connected: bool
     extension_connected: bool
+    outreach_scheduled: int = 0
+    contacts_count: int = 0

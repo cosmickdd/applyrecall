@@ -1,11 +1,12 @@
 import hashlib
+import html
 import re
 import httpx
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 from app.config import settings
 from app.database import now_iso, new_uuid, db_transaction
-from app.services.followup import generate_followup_draft
+from app.services import outreach as outreach_service
 
 TELEGRAM_API_BASE = "https://api.telegram.org/bot"
 
@@ -83,6 +84,80 @@ async def get_user_by_chat_id(conn, chat_id: str) -> Optional[str]:
     row = await cursor.fetchone()
     return str(row["user_id"]) if row else None
 
+KIND_LABELS = {
+    "follow_up": "first follow-up",
+    "nudge": "second nudge",
+    "referral_ask": "referral ask",
+    "graceful_close": "final note",
+    "thank_you": "thank you",
+}
+
+
+def _format_draft(company: str, position: str, draft: Dict[str, Any]) -> str:
+    label = "Gemini draft" if draft.get("ai_generated") else "Draft"
+    recipient = draft.get("recipient_email") or "no contact email yet"
+    return (
+        f"✉️ <b>{label} for {html.escape(company)} ({html.escape(position or '')})</b>\n"
+        f"To: {html.escape(str(recipient))}\n\n"
+        f"<b>Subject:</b> {html.escape(draft['subject'])}\n\n"
+        f"<code>{html.escape(draft['body'])}</code>\n\n"
+        f"<i>Nothing is sent automatically. Paste it into your mail client, then mark it sent in the dashboard.</i>"
+    )
+
+
+async def answer_callback_query(callback_query_id: str, text: Optional[str] = None) -> bool:
+    """Stops Telegram's button spinner after an inline-keyboard tap."""
+    if not settings.TELEGRAM_BOT_TOKEN or not callback_query_id:
+        return False
+    url = f"{TELEGRAM_API_BASE}{settings.TELEGRAM_BOT_TOKEN}/answerCallbackQuery"
+    payload: Dict[str, Any] = {"callback_query_id": callback_query_id}
+    if text:
+        payload["text"] = text[:200]
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            await client.post(url, json=payload)
+        return True
+    except Exception:
+        return False
+
+
+async def handle_telegram_callback(conn, chat_id: str, data: str) -> str:
+    """Handles the inline buttons on follow-up reminders."""
+    user_id = await get_user_by_chat_id(conn, chat_id)
+    if not user_id:
+        return "🔒 Link your account first: open Settings → Telegram and send /link CODE."
+    if hasattr(conn, "set_session_user"):
+        await conn.set_session_user(user_id)
+
+    action, _, outreach_id = (data or "").partition(":")
+    if action not in {"draft", "sent", "snooze"} or not outreach_id:
+        return "That button is out of date."
+
+    step = await outreach_service.get_outreach(conn, user_id, outreach_id)
+    if not step:
+        return "That follow-up is no longer available."
+
+    if action == "draft":
+        draft = await outreach_service.draft_step(conn, user_id, outreach_id)
+        if not draft:
+            return "Could not draft that follow-up."
+        return _format_draft(step["company"], step["position"], draft)
+
+    if action == "sent":
+        await outreach_service.mark_sent(conn, user_id, outreach_id)
+        remaining = [
+            item for item in await outreach_service.list_outreach(conn, user_id, "scheduled")
+            if str(item["application_id"]) == str(step["application_id"])
+        ]
+        nxt = ""
+        if remaining:
+            nxt = f"\nNext step: {KIND_LABELS.get(remaining[0]['kind'], remaining[0]['kind'])} on {str(remaining[0].get('due_at') or '')[:10]}"
+        return f"✅ Marked sent for <b>{html.escape(step['company'])}</b>.{nxt}"
+
+    await outreach_service.snooze_step(conn, user_id, outreach_id, days=3)
+    return f"⏰ Snoozed the <b>{html.escape(step['company'])}</b> follow-up by 3 days."
+
+
 async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
     """
     Parses and handles Telegram conversational commands and queries.
@@ -104,6 +179,7 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
                 "• <i>\"Any update from Acme?\"</i>\n"
                 "• <i>\"Update Acme to interview\"</i>\n"
                 "• <i>\"Draft a follow-up for Acme\"</i>\n"
+                "• <i>\"Show my follow-ups\"</i>\n"
                 "• <i>\"Show my interviews\"</i>"
             )
         return (
@@ -120,6 +196,10 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
             "/summary - Application status overview\n"
             "/applications - List all active applications\n"
             "/reminders - Check pending follow-up reminders\n"
+            "/followups - Your follow-up queue\n"
+            "/contacts [company] - People you can email\n"
+            "/addcontact Company | Name | email | kind\n"
+            "/referral Company - Draft a referral ask\n"
             "/link &lt;code&gt; - Connect your dashboard account\n\n"
             "<b>Conversational actions:</b>\n"
             "• <i>\"Any update from [Company]?\"</i>\n"
@@ -346,26 +426,115 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
             )
             app = await cursor.fetchone()
             if app:
-                cursor_profile = await conn.execute("SELECT full_name FROM profiles WHERE user_id = ?", (user_id,))
-                p_row = await cursor_profile.fetchone()
-                student_name = p_row["full_name"] if p_row else "Applicant"
-                
-                draft = generate_followup_draft(
-                    company=app["company"],
-                    position=app["position"],
-                    student_name=student_name,
-                    applied_date_str=app["applied_at"],
-                    hr_email=app["hr_email"]
+                # Prefer the scheduled Autopilot step so the draft matches its stage.
+                scheduled = await outreach_service.list_outreach(conn, user_id, "scheduled")
+                step = next(
+                    (item for item in scheduled if str(item["application_id"]) == str(app["id"])),
+                    None,
                 )
-                
-                return (
-                    f"✉️ <b>Follow-up draft for {app['company']} ({app['position']}):</b>\n\n"
-                    f"<b>Subject:</b> {draft['subject']}\n\n"
-                    f"<code>{draft['body']}</code>\n\n"
-                    f"<i>(Never sent automatically. You can review and send directly via the dashboard or your mail client.)</i>"
-                )
+                if step:
+                    draft = await outreach_service.draft_step(conn, user_id, step["id"])
+                else:
+                    draft = await outreach_service.preview_draft(
+                        conn, user_id, str(app["id"]), kind="follow_up"
+                    )
+                if not draft:
+                    return "I couldn't draft that follow-up. Please try again from the dashboard."
 
-    # 8. Company query: e.g. "Any update from Acme?" or "When did I apply to Acme?"
+                return _format_draft(app["company"], app["position"], draft)
+
+    # 8. Follow-up Autopilot queue
+    if clean_text.startswith("/followups") or clean_text.startswith("/outreach") or "show my follow" in lower_text:
+        steps = await outreach_service.list_outreach(conn, user_id, "scheduled")
+        if not steps:
+            return (
+                "🎉 No follow-ups scheduled.\n\n"
+                "Mark an application as applied (extension or dashboard) and I'll plan "
+                "three reviewable follow-ups for you."
+            )
+        lines = ["📮 <b>Your follow-up queue</b>\n"]
+        for step in steps[:8]:
+            due = str(step.get("due_at") or "")[:10]
+            contact = step.get("contact_email") or step.get("hr_email") or "no contact yet"
+            lines.append(
+                f"• <b>{html.escape(step['company'])}</b> — "
+                f"{KIND_LABELS.get(step['kind'], step['kind'])} · due {due}\n"
+                f"  <i>{html.escape(contact)}</i>"
+            )
+        lines.append("\nDraft one: <i>\"Draft a follow-up for [Company]\"</i>")
+        return "\n".join(lines)
+
+    # 9. Contacts
+    if clean_text.startswith("/addcontact"):
+        body = clean_text[len("/addcontact"):].strip()
+        parts = [part.strip() for part in body.split("|")]
+        email_candidate = parts[2] if len(parts) >= 3 else ""
+        if len(parts) < 3 or not outreach_service.clean_email(email_candidate):
+            return (
+                "Add a contact like this:\n"
+                "<code>/addcontact Acme Corp | Jane Doe | jane@acme.com | recruiter</code>\n\n"
+                "The last field is optional: hr, recruiter, referral, manager, other."
+            )
+        row = await outreach_service.upsert_contact(
+            conn,
+            user_id,
+            company=parts[0],
+            name=parts[1],
+            email=email_candidate,
+            kind=parts[3] if len(parts) > 3 else None,
+            source="telegram",
+        )
+        if not row:
+            return "I couldn't save that contact. Check the email address and try again."
+        await conn.commit()
+        return (
+            f"✅ Saved <b>{html.escape(row.get('name') or row.get('email') or 'contact')}</b> "
+            f"at {html.escape(row['company'])} ({row.get('kind')}).\n\n"
+            f"<i>Use \"Draft a follow-up for {html.escape(row['company'])}\" when you're ready.</i>"
+        )
+
+    if clean_text.startswith("/contacts"):
+        target = clean_text[len("/contacts"):].strip()
+        rows = await outreach_service.list_contacts(conn, user_id, target or None)
+        if not rows:
+            return (
+                "👥 No contacts saved yet.\n\n"
+                "Add one: <code>/addcontact Acme | Jane Doe | jane@acme.com | recruiter</code>"
+            )
+        lines = ["👥 <b>Your contacts</b>\n"]
+        for contact in rows[:12]:
+            who = contact.get("name") or contact.get("email") or "Unnamed"
+            lines.append(
+                f"• <b>{html.escape(contact['company'])}</b> — {html.escape(who)} "
+                f"({contact.get('kind')}) · {html.escape(contact.get('email') or 'no email')}"
+            )
+        return "\n".join(lines)
+
+    if clean_text.startswith("/referral"):
+        target = clean_text[len("/referral"):].strip()
+        if not target:
+            return "Usage: <code>/referral Acme Corp</code>"
+        cursor = await conn.execute(
+            "SELECT id, company, position FROM applications WHERE user_id = ? AND lower(company) LIKE ? LIMIT 1",
+            (user_id, f"%{target.lower()}%"),
+        )
+        app = await cursor.fetchone()
+        if not app:
+            return f"I couldn't find an application for '{html.escape(target)}'."
+        draft = await outreach_service.preview_draft(
+            conn, user_id, str(app["id"]), kind="referral_ask"
+        )
+        if not draft:
+            return "I couldn't draft that referral ask. Please try again."
+        if not draft.get("recipient_email"):
+            return (
+                "I need a referral contact at that company first.\n\n"
+                f"Add one: <code>/addcontact {html.escape(app['company'])} | Name | email | referral</code>\n\n"
+                "Or add them in the dashboard Outreach page, then try again."
+            )
+        return _format_draft(app["company"], app["position"], draft)
+
+    # 10. Company query: e.g. "Any update from Acme?" or "When did I apply to Acme?"
     clean_words = [re.sub(r"[^\w]", "", w) for w in clean_text.split()]
     words = [w for w in clean_words if len(w) > 2 and w.lower() not in STOPWORDS_TG]
     if words:

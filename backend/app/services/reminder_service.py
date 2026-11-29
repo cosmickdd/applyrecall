@@ -232,14 +232,53 @@ async def process_due_reminders(
             else:
                 days_str = f"You applied to {company} recently."
 
+            # Optional Follow-up Autopilot step for this reminder. Looked up separately so the
+            # worker also runs against databases that predate the outreach tables.
+            outreach_id = None
+            outreach_kind = None
+            try:
+                cursor_outreach = await conn.execute(
+                    "SELECT id, kind FROM outreach_messages WHERE reminder_id = ? LIMIT 1", (r_id,)
+                )
+                outreach_row = await cursor_outreach.fetchone()
+                if outreach_row:
+                    outreach_id = str(outreach_row["id"])
+                    outreach_kind = outreach_row["kind"]
+            except Exception:
+                outreach_id = None
+                outreach_kind = None
+
             msg = (
                 f"🔔 <b>Follow-up Reminder</b>\n\n"
                 f"{days_str}\n"
                 f"Role: <b>{position}</b>\n"
-                f"Current status: <i>{app_status}</i>\n\n"
-                f"Would you like to follow up? Open your dashboard or reply:\n"
-                f"<i>\"Draft a follow-up for {company}\"</i>"
+                f"Current status: <i>{app_status}</i>"
             )
+
+            reply_markup = None
+            if outreach_id:
+                step_label = {
+                    "follow_up": "First follow-up",
+                    "nudge": "Second nudge",
+                    "referral_ask": "Referral ask",
+                    "graceful_close": "Final note",
+                    "thank_you": "Thank-you note",
+                }.get(outreach_kind, "Follow-up")
+                msg += f"\n\n<b>{step_label}</b> is ready - one tap and it's drafted."
+                reply_markup = {
+                    "inline_keyboard": [
+                        [{"text": "✍️ Draft follow-up", "callback_data": f"draft:{outreach_id}"}],
+                        [
+                            {"text": "✅ I sent it", "callback_data": f"sent:{outreach_id}"},
+                            {"text": "⏰ Snooze 3 days", "callback_data": f"snooze:{outreach_id}"},
+                        ],
+                    ]
+                }
+            else:
+                msg += (
+                    "\n\nOpen your dashboard or reply:\n"
+                    f"<i>\"Draft a follow-up for {company}\"</i>"
+                )
 
             sent = False
             error_msg = None
@@ -252,7 +291,7 @@ async def process_due_reminders(
                 sent = False
                 is_retryable = False
             else:
-                res = await send_telegram_message(chat_id, msg)
+                res = await send_telegram_message(chat_id, msg, reply_markup=reply_markup)
                 sent = res[0]
                 if not sent:
                     error_msg = res[1]

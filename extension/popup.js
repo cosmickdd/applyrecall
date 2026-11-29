@@ -89,6 +89,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Submission
   const confirmAppliedBtn = $("confirm-applied-btn");
+  const foundContactsEl = $("found-contacts");
   const dismissSubmissionBtn = $("dismiss-submission-btn");
   const reminderCheck = $("schedule-reminder-check");
 
@@ -257,7 +258,19 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (jobCompanyEl) jobCompanyEl.textContent = "No job detected";
       if (jobPositionEl) jobPositionEl.textContent = "Open a job posting or application form to begin.";
       if (atsBadge) atsBadge.textContent = "Web page";
+      if (foundContactsEl) foundContactsEl.classList.add("hidden");
       return;
+    }
+
+    const foundContacts = Array.isArray(job.contacts) ? job.contacts : [];
+    if (foundContactsEl) {
+      if (foundContacts.length > 0) {
+        const preview = foundContacts.slice(0, 2).map((contact) => contact.email).join(", ");
+        foundContactsEl.textContent = `${foundContacts.length} contact email${foundContacts.length === 1 ? "" : "s"} found: ${preview}`;
+        foundContactsEl.classList.remove("hidden");
+      } else {
+        foundContactsEl.classList.add("hidden");
+      }
     }
 
     if (jobCompanyEl) jobCompanyEl.textContent = job.company;
@@ -779,11 +792,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       confirmAppliedBtn.disabled = true;
       confirmAppliedBtn.textContent = "Saving…";
+      // Contacts the content script found on this job page (real addresses only).
+      const contacts = context.job && Array.isArray(context.job.contacts) ? context.job.contacts : [];
+      const primaryContact = contacts.find((contact) =>
+        contact.kind === "recruiter" || contact.kind === "hr"
+      ); 
+
       const response = await apiFetch(`/applications/${context.application.id}/confirm-applied`, {
         method: "POST",
         body: JSON.stringify({
           create_reminder: reminderCheck ? reminderCheck.checked : true,
-          reminder_days: 7
+          reminder_days: 7,
+          hr_email: primaryContact ? primaryContact.email : undefined,
+          contacts
         })
       });
 
@@ -793,7 +814,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (tabSubmitKey) chrome.storage.local.remove([tabSubmitKey]);
       chrome.runtime.sendMessage({ type: "CLEAR_SUBMISSION_FLAG", tabId: activeTabId });
       await trackCurrentJob({ silent: true });
-      showToast("Marked as applied. Follow-up reminder is set.");
+      const contactNote = contacts.length
+        ? ` ${contacts.length} contact${contacts.length === 1 ? "" : "s"} saved.`
+        : "";
+      showToast(
+        reminderCheck && reminderCheck.checked
+          ? `Marked as applied. 3 follow-ups scheduled.${contactNote}`
+          : `Marked as applied.${contactNote}`
+      );
     } catch (_) {
       showToast("Could not confirm this application.", "error");
     } finally {

@@ -1013,6 +1013,50 @@ async def _init_sqlite_schema():
         );
         """)
 
+        # 13. Contacts (people you can reach at a company)
+        await conn.execute("""
+        CREATE TABLE IF NOT EXISTS contacts (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            company TEXT NOT NULL,
+            name TEXT,
+            title TEXT,
+            email TEXT,
+            linkedin_url TEXT,
+            kind TEXT NOT NULL DEFAULT 'other' CHECK (kind IN ('hr', 'recruiter', 'referral', 'manager', 'other')),
+            source TEXT DEFAULT 'manual',
+            notes TEXT,
+            created_at TEXT,
+            updated_at TEXT,
+            FOREIGN KEY (user_id) REFERENCES profiles(user_id) ON DELETE CASCADE
+        );
+        """)
+
+        # 14. Outreach steps (Follow-up Autopilot plan)
+        await conn.execute("""
+        CREATE TABLE IF NOT EXISTS outreach_messages (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            application_id TEXT NOT NULL,
+            contact_id TEXT,
+            reminder_id TEXT,
+            kind TEXT NOT NULL DEFAULT 'follow_up',
+            status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'sent', 'skipped', 'cancelled')),
+            due_at TEXT,
+            subject TEXT,
+            body TEXT,
+            ai_generated INTEGER DEFAULT 0,
+            model TEXT,
+            sent_at TEXT,
+            created_at TEXT,
+            updated_at TEXT,
+            FOREIGN KEY (user_id) REFERENCES profiles(user_id) ON DELETE CASCADE,
+            FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE,
+            FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE SET NULL,
+            FOREIGN KEY (reminder_id) REFERENCES reminders(id) ON DELETE SET NULL
+        );
+        """)
+
         # Indexes
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_answers_user_id ON answers(user_id);")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_answers_scope ON answers(user_id, scope);")
@@ -1023,6 +1067,11 @@ async def _init_sqlite_schema():
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_pairing_code ON pairing_codes(code_hash, expires_at);")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_device_token ON device_connections(token_hash);")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_device_user ON device_connections(user_id);")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_contacts_user_company ON contacts(user_id, company);")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(user_id, email);")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_outreach_user_status ON outreach_messages(user_id, status, due_at);")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_outreach_application ON outreach_messages(application_id);")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_outreach_reminder ON outreach_messages(reminder_id);")
 
         # Migrate reminders table if columns missing
         cursor_rem_cols = await conn.execute("PRAGMA table_info(reminders);")

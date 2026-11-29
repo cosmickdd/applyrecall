@@ -14,6 +14,7 @@ from app.models.schemas import (
     FollowUpDraftResponse
 )
 from app.services.followup import generate_followup_draft
+from app.services import outreach
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -186,9 +187,14 @@ async def update_application(
                 SET status = 'cancelled', claim_token = NULL, processing_started_at = NULL, processing_expires_at = NULL, updated_at = ?
                 WHERE application_id = ? AND status IN ('pending', 'snoozed', 'processing')
                 """, (now, app_id))
-            
+
         await conn.execute(query, values)
-    
+
+    # Keep the Follow-up Autopilot in step with terminal outcomes.
+    if new_status and new_status != old_status and new_status in {"Rejected", "Withdrawn", "Offer"}:
+        await outreach.cancel_plan(conn, user_id, app_id)
+        await conn.commit()
+
     cursor = await conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,))
     updated_row = await cursor.fetchone()
     return ApplicationResponse(**dict(updated_row))
@@ -213,8 +219,8 @@ async def confirm_application_applied(
 ):
     """
     Called by the Chrome extension when the student clicks 'Yes, mark as applied'.
-    Updates status to Applied, sets applied_at, schedules a follow-up reminder,
-    and logs the confirmation event.
+    Updates status to Applied, saves any contacts the extension found on the job page,
+    starts the Follow-up Autopilot plan and logs the confirmation event.
     """
     cursor = await conn.execute("SELECT * FROM applications WHERE id = ? AND user_id = ?", (app_id, user_id))
     app_row = await cursor.fetchone()
@@ -225,12 +231,15 @@ async def confirm_application_applied(
     applied_time = req.applied_at or now
     old_status = app_row["status"]
     
+    primary_email = outreach.clean_email(req.hr_email) or outreach.clean_email(app_row["hr_email"])
+
     async with db_transaction(conn):
         await conn.execute("""
         UPDATE applications 
-        SET status = 'Applied', applied_at = ?, updated_at = ?
+        SET status = 'Applied', applied_at = ?, updated_at = ?,
+            hr_email = COALESCE(?, hr_email)
         WHERE id = ? AND user_id = ?
-        """, (applied_time, now, app_id, user_id))
+        """, (applied_time, now, primary_email, app_id, user_id))
         
         # Event
         await conn.execute("""
@@ -249,14 +258,44 @@ async def confirm_application_applied(
                 if ans.source_answer_id:
                     await conn.execute("UPDATE answers SET last_used_at = ? WHERE id = ? AND user_id = ?", (now, ans.source_answer_id, user_id))
 
-        # Create follow-up reminder (default 7 days) if requested
-        if req.create_reminder:
-            reminder_time = (datetime.now(timezone.utc) + timedelta(days=req.reminder_days)).isoformat()
-            await conn.execute("""
-            INSERT INTO reminders (id, user_id, application_id, reminder_at, type, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'follow_up', 'pending', ?, ?)
-            """, (new_uuid(), user_id, app_id, reminder_time, now, now))
-        
+    # Contacts found on the job page (extension) - never invented, only real addresses.
+    for candidate in req.contacts or []:
+        if not outreach.clean_email(candidate.email):
+            continue
+        await outreach.upsert_contact(
+            conn,
+            user_id,
+            company=app_row["company"],
+            email=candidate.email,
+            name=candidate.name,
+            title=candidate.title,
+            kind=candidate.kind,
+            linkedin_url=candidate.linkedin_url,
+            source="extension",
+        )
+
+    if primary_email:
+        await outreach.upsert_contact(
+            conn,
+            user_id,
+            company=app_row["company"],
+            email=primary_email,
+            kind="hr",
+            source="extension",
+        )
+
+    # Follow-up Autopilot: three scheduled, reviewable steps (first one at reminder_days).
+    if req.create_reminder:
+        await outreach.create_plan(
+            conn,
+            user_id,
+            app_id,
+            first_days=req.followup_first_days or req.reminder_days,
+            replace=True,
+        )
+
+    await conn.commit()
+
     cursor = await conn.execute("SELECT * FROM applications WHERE id = ?", (app_id,))
     updated_row = await cursor.fetchone()
     return ApplicationResponse(**dict(updated_row))

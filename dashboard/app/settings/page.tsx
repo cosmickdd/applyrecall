@@ -27,6 +27,8 @@ export default function SettingsPage() {
   const [tgError, setTgError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const [exportError, setExportError] = useState<string | null>(null);
+
   // Telegram simulator state
   const [simChatId, setSimChatId] = useState('simulated_student_1');
   const [simInput, setSimInput] = useState('/summary');
@@ -90,6 +92,7 @@ export default function SettingsPage() {
 
   const handleExport = async () => {
     try {
+      setExportError(null);
       const data = await api.exportData();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -97,8 +100,8 @@ export default function SettingsPage() {
       a.href = url;
       a.download = `applyrecall-export-${new Date().toISOString().substring(0, 10)}.json`;
       a.click();
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setExportError(e?.message || 'Export failed. Check your connection and try again.');
     }
   };
 
@@ -290,9 +293,11 @@ export default function SettingsPage() {
               '/summary',
               'Any update from Acme?',
               'Update Acme to Interview',
+              '/followups',
               'Draft a follow-up for Acme',
-              'Show my interviews',
-              '/applications'
+              '/contacts',
+              '/applications',
+              'Show my interviews'
             ].map((cmd) => (
               <button
                 key={cmd}
@@ -341,6 +346,7 @@ export default function SettingsPage() {
               <span>Export JSON</span>
             </button>
           </div>
+          {exportError && <p className="text-xs font-medium text-status-error">{exportError}</p>}
         </section>
       </main>
     </>

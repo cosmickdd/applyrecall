@@ -17,9 +17,12 @@ async def list_reminders(
 ):
     """Retrieves reminders for the student with application details."""
     query = """
-    SELECT r.*, a.company, a.position 
+    SELECT r.*, a.company, a.position,
+           o.id AS outreach_id, o.kind AS outreach_kind, c.email AS contact_email
     FROM reminders r
     JOIN applications a ON r.application_id = a.id
+    LEFT JOIN outreach_messages o ON o.reminder_id = r.id
+    LEFT JOIN contacts c ON c.id = o.contact_id
     WHERE r.user_id = ?
     """
     params = [user_id]
@@ -42,7 +45,7 @@ async def list_reminders(
         params.append(status)
         
     query += " ORDER BY r.reminder_at ASC"
-    
+
     cursor = await conn.execute(query, params)
     rows = await cursor.fetchall()
     return [ReminderResponse(**dict(r)) for r in rows]
@@ -70,9 +73,12 @@ async def create_reminder(
     await conn.commit()
     
     cursor = await conn.execute("""
-    SELECT r.*, a.company, a.position 
+    SELECT r.*, a.company, a.position,
+           o.id AS outreach_id, o.kind AS outreach_kind, c.email AS contact_email
     FROM reminders r
     JOIN applications a ON r.application_id = a.id
+    LEFT JOIN outreach_messages o ON o.reminder_id = r.id
+    LEFT JOIN contacts c ON c.id = o.contact_id
     WHERE r.id = ?
     """, (rem_id,))
     row = await cursor.fetchone()

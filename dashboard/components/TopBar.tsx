@@ -1,8 +1,8 @@
 'use client';
 
-import { Bell, RefreshCw, Search, Puzzle } from 'lucide-react';
+import { RefreshCw, Puzzle } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
 interface TopBarProps {
@@ -16,11 +16,27 @@ export default function TopBar({ title, onSearch, headingLevel = 1 }: TopBarProp
   const Heading = headingLevel === 2 ? 'h2' : 'h1';
   const [checking, setChecking] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'success' | 'error'>('success');
+  const [syncState, setSyncState] = useState<'checking' | 'ok' | 'error'>('checking');
+
+  const checkConnection = useCallback(async () => {
+    try {
+      await api.getSummary();
+      setSyncState('ok');
+    } catch (_) {
+      setSyncState('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    checkConnection();
+  }, [checkConnection]);
 
   const handleCheckReminders = async () => {
     try {
       setChecking(true);
       const res = await api.checkRemindersNow();
+      setNoticeTone('success');
       if (res && res.processed > 0) {
         setNotification(`${res.processed} follow-up reminder${res.processed > 1 ? 's' : ''} updated!`);
       } else {
@@ -28,6 +44,7 @@ export default function TopBar({ title, onSearch, headingLevel = 1 }: TopBarProp
       }
       setTimeout(() => setNotification(null), 3500);
     } catch (e) {
+      setNoticeTone('error');
       setNotification('Could not sync reminders. Please try again.');
       setTimeout(() => setNotification(null), 3500);
     } finally {
@@ -45,7 +62,13 @@ export default function TopBar({ title, onSearch, headingLevel = 1 }: TopBarProp
 
       <div className="flex items-center gap-4">
         {notification && (
-          <div className="text-xs font-medium px-3 py-1 bg-emerald-50 text-status-success border border-emerald-200 rounded-btn animate-fade">
+          <div
+            className={`text-xs font-medium px-3 py-1 border rounded-btn animate-fade ${
+              noticeTone === 'error'
+                ? 'bg-rose-50 text-status-error border-rose-200'
+                : 'bg-emerald-50 text-status-success border-emerald-200'
+            }`}
+          >
             {notification}
           </div>
         )}
@@ -71,10 +94,30 @@ export default function TopBar({ title, onSearch, headingLevel = 1 }: TopBarProp
 
         <div className="h-4 w-px bg-edge-default" />
 
-        <div className="flex items-center gap-1.5 text-xs text-ink-secondary" title="Real-time encrypted cloud sync active">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
-          <span className="font-medium">Cloud Synced</span>
-        </div>
+        <button
+          onClick={checkConnection}
+          className="flex items-center gap-1.5 text-xs text-ink-secondary hover:text-ink-primary transition-colors"
+          title={
+            syncState === 'ok'
+              ? 'Connected to your ApplyRecall backend'
+              : syncState === 'error'
+                ? 'Cannot reach the backend — click to retry'
+                : 'Checking connection…'
+          }
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              syncState === 'ok'
+                ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]'
+                : syncState === 'error'
+                  ? 'bg-amber-500'
+                  : 'bg-ink-disabled animate-pulse'
+            }`}
+          />
+          <span className="font-medium">
+            {syncState === 'ok' ? 'Synced' : syncState === 'error' ? 'Offline' : 'Connecting…'}
+          </span>
+        </button>
       </div>
     </header>
   );

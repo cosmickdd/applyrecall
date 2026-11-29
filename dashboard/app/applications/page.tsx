@@ -14,7 +14,8 @@ import {
   Trash2, 
   Clock, 
   ChevronRight,
-  X
+  X,
+  AlertCircle
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
@@ -28,17 +29,19 @@ export default function ApplicationsPage() {
   const [selectedDetail, setSelectedDetail] = useState<any>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [followupApp, setFollowupApp] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadApps = async () => {
     try {
       setLoading(true);
+      setError(null);
       const res = await api.getApplications({
         search: search.trim() || undefined,
         status: statusFilter || undefined
       });
       setApplications(res);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setError(e?.message || 'Could not load your applications. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -120,6 +123,18 @@ export default function ApplicationsPage() {
             <span>Add Application</span>
           </button>
         </div>
+
+        {error && (
+          <div className="p-3 text-xs font-medium bg-rose-50 text-status-error border border-rose-200 rounded-btn flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4" />
+              {error}
+            </span>
+            <button onClick={loadApps} className="font-semibold underline">
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Filter & Search Bar */}
         <div className="bg-brand-surface p-3 rounded-card border border-edge-default shadow-subtle flex flex-wrap items-center justify-between gap-3">
@@ -371,6 +386,7 @@ export default function ApplicationsPage() {
         <FollowUpModal
           application={followupApp}
           onClose={() => setFollowupApp(null)}
+          onSent={() => loadApps()}
         />
       )}
     </>

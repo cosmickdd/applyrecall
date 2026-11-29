@@ -38,15 +38,39 @@ async def get_dashboard_summary(
     awaiting = pipeline["Applied"] + pipeline["Saved"]
     interviews = pipeline["Interview"]
     
-    # Follow-ups due
+    # Follow-ups due: Autopilot steps first, then hand-made reminders that have no step attached.
+    # The reminder worker marks a reminder 'sent' once it pings the user, so counting reminders alone
+    # would show zero while the step is still waiting for a reply.
     now = now_iso()
+    cursor_steps_due = await conn.execute(
+        """SELECT count(*) as due_count FROM outreach_messages
+           WHERE user_id = ? AND status = 'scheduled' AND datetime(due_at) <= datetime(?)""",
+        (user_id, now),
+    )
+    steps_due_row = await cursor_steps_due.fetchone()
     cursor_rem = await conn.execute(
-        "SELECT count(*) as due_count FROM reminders WHERE user_id = ? AND status IN ('pending', 'snoozed') AND reminder_at <= ?",
-        (user_id, now)
+        """SELECT count(*) as due_count FROM reminders r
+           WHERE r.user_id = ? AND r.status IN ('pending', 'snoozed') AND datetime(r.reminder_at) <= datetime(?)
+             AND NOT EXISTS (SELECT 1 FROM outreach_messages o WHERE o.reminder_id = r.id)""",
+        (user_id, now),
     )
     rem_row = await cursor_rem.fetchone()
-    followups_due = rem_row["due_count"] if rem_row else 0
+    followups_due = (steps_due_row["due_count"] if steps_due_row else 0) + (rem_row["due_count"] if rem_row else 0)
     
+    # Follow-up Autopilot: scheduled steps and saved contacts
+    cursor_steps = await conn.execute(
+        "SELECT count(*) as c FROM outreach_messages WHERE user_id = ? AND status = 'scheduled'",
+        (user_id,),
+    )
+    steps_row = await cursor_steps.fetchone()
+    outreach_scheduled = steps_row["c"] if steps_row else 0
+
+    cursor_contacts = await conn.execute(
+        "SELECT count(*) as c FROM contacts WHERE user_id = ?", (user_id,)
+    )
+    contacts_row = await cursor_contacts.fetchone()
+    contacts_count = contacts_row["c"] if contacts_row else 0
+
     # Telegram connection check
     cursor_tg = await conn.execute(
         "SELECT id FROM telegram_connections WHERE user_id = ? AND is_active = TRUE LIMIT 1",
@@ -76,7 +100,9 @@ async def get_dashboard_summary(
         follow_ups_due=followups_due,
         pipeline=pipeline,
         telegram_connected=telegram_connected,
-        extension_connected=extension_connected
+        extension_connected=extension_connected,
+        outreach_scheduled=outreach_scheduled,
+        contacts_count=contacts_count
     )
 
 @router.get("/activity", response_model=List[Dict[str, Any]])

@@ -142,6 +142,95 @@
       .trim();
   }
 
+  // 1b. Contact discovery: real addresses printed on the job page (never generated)
+  const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+  const EMAIL_BLOCKLIST = [
+    "example.", "sentry.io", "wixpress.com", "domain.com", "email.com",
+    "no-reply", "noreply", "donotreply", "yourname", "youremail", "name@",
+    ".png", ".jpg", ".jpeg", ".svg", ".webp", "support@", "privacy@", "legal@"
+  ];
+
+  function looksLikeEmail(value) {
+    const email = (value || "").trim().toLowerCase().replace(/^mailto:/, "").split("?")[0];
+    if (!email || email.length > 254) return null;
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return null;
+    if (EMAIL_BLOCKLIST.some((blocked) => email.includes(blocked))) return null;
+    return email;
+  }
+
+  // first.last / first_last are people, which makes them referral contacts,
+  // not another hiring inbox.
+  function looksLikePerson(local) {
+    return /^[a-z][a-z-]{1,20}[._][a-z][a-z-]{0,20}$/.test(local);
+  }
+
+  function contactKindFor(email) {
+    const local = email.split("@")[0];
+    if (/recruit|talent|sourcer|hiring/.test(local)) return "recruiter";
+    if (/^(careers?|jobs?|apply|applications?|hiring)/.test(local)) return "hr";
+    if (/^(hr|people|humanresources)/.test(local)) return "hr";
+    if (looksLikePerson(local)) return "referral";
+    return "other";
+  }
+
+  function extractEmailContacts(company) {
+    const scored = new Map();
+    const companySlug = (company || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+    const add = (raw) => {
+      const email = looksLikeEmail(raw);
+      if (!email) return;
+      const [local, domain] = email.split("@");
+      let score = 0;
+      if (companySlug && domain.replace(/[^a-z0-9]/g, "").includes(companySlug.slice(0, 6))) score += 3;
+      if (/^(careers?|jobs?|hiring|talent|recruit|hr|people)/.test(local)) score += 2;
+      if (looksLikePerson(local)) score += 1;
+      if (/\.(edu|gov)$/.test(domain)) score -= 3;
+      const current = scored.get(email);
+      if (!current || current.score < score) {
+        scored.set(email, { email, kind: contactKindFor(email), score });
+      }
+    };
+
+    // A. Explicit mailto links (highest intent)
+    document.querySelectorAll('a[href^="mailto:"]').forEach((link) => {
+      add(link.getAttribute("href"));
+      const label = (link.textContent || "").trim();
+      if (label.includes("@")) add(label);
+    });
+
+    // B. Schema.org JobPosting / organization contact details
+    document.querySelectorAll('script[type="application/ld+json"]').forEach((script) => {
+      try {
+        const data = JSON.parse(script.textContent);
+        const items = Array.isArray(data) ? data : [data];
+        items.forEach((item) => {
+          const org = item && item.hiringOrganization;
+          if (!org) return;
+          add(org.email);
+          const points = Array.isArray(org.contactPoint)
+            ? org.contactPoint
+            : org.contactPoint
+              ? [org.contactPoint]
+              : [];
+          points.forEach((point) => add(point && point.email));
+        });
+      } catch (_) {}
+    });
+
+    // C. Addresses printed in the page copy (recruiter signatures, "contact us" blocks)
+    const visibleText = document.body ? document.body.innerText.slice(0, 30000) : "";
+    (visibleText.match(EMAIL_PATTERN) || []).forEach((match) => add(match));
+
+    // Unrelated addresses (wrong domain, no hiring role, not a person) score zero and
+    // are dropped, so generic inboxes cannot crowd out a named referral contact.
+    return Array.from(scored.values())
+      .filter((candidate) => candidate.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map(({ email, kind }) => ({ email, kind }));
+  }
+
   // 1. Intelligent Job Detection across Web, Schema.org, and ATS platforms
   function extractJobContext() {
     let company = "";
@@ -262,7 +351,8 @@
       ats_platform: atsPlatform,
       description: description.substring(0, 500),
       location,
-      employment_type: employmentType
+      employment_type: employmentType,
+      contacts: extractEmailContacts(company)
     };
   }
 

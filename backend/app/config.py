@@ -57,6 +57,16 @@ class Settings:
     # Device token settings
     DEVICE_TOKEN_BYTES: int = 32  # 256-bit token
 
+    # Gemini (Follow-up Autopilot drafting)
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    GEMINI_TIMEOUT_SECONDS: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20"))
+
+    # Follow-up Autopilot cadence (days after applying)
+    FOLLOWUP_FIRST_DAYS: int = int(os.getenv("FOLLOWUP_FIRST_DAYS", "7"))
+    FOLLOWUP_SECOND_DAYS: int = int(os.getenv("FOLLOWUP_SECOND_DAYS", "5"))
+    FOLLOWUP_FINAL_DAYS: int = int(os.getenv("FOLLOWUP_FINAL_DAYS", "12"))
+
     # Worker configuration
     ENABLE_EMBEDDED_WORKER: bool = os.getenv("ENABLE_EMBEDDED_WORKER", "false").lower() in ("true", "1", "yes")
     WORKER_INTERVAL_SECONDS: int = int(os.getenv("WORKER_INTERVAL_SECONDS", "15"))

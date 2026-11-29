@@ -55,6 +55,44 @@ ApplyRecall connects three user surfaces backed by a single source of truth:
 
 ---
 
+## 01b. Follow-up Autopilot
+
+The Autopilot turns "I applied" into a finished follow-up, without the student having to remember anyone's address or write a first draft.
+
+**How it flows**
+
+1. **The extension collects the people.** While you fill a job application, the content script reads only addresses that are actually printed on the page - `mailto:` links, Schema.org `hiringOrganization` contact details, and visible text - scores them against the company domain, drops placeholders (`no-reply`, `example.`, assets), and keeps the best four. Nothing is guessed or generated.
+2. **Confirming the application starts the plan.** `POST /api/applications/{id}/confirm-applied` saves those contacts (`contacts`), sets `hr_email` when a recruiting inbox was found, and schedules three reviewable steps: first follow-up (+7 days), a short nudge (+5 more), then either a referral ask (if a referral contact exists) or a graceful final note (+12). Each step owns one row in `reminders`, so the existing worker, leases and retries still drive delivery.
+3. **Gemini writes the draft.** `POST /api/outreach/{id}/draft` returns a subject and body built only from stored facts (company, role, your name, days since applying, contact name/title). Without `GEMINI_API_KEY`, a deterministic template draft is returned instead - the feature never breaks.
+4. **You stay in control.** The `/outreach` dashboard shows what is due, who you know at each company, the editable draft, Gmail/mail-client links, and Mark sent / Snooze / Skip. Nothing is ever sent automatically.
+5. **Telegram works the same.** `/followups`, `/contacts`, `/addcontact Company | Name | email | kind`, `/referral Company`, plus the reminder nudge itself arrives with inline buttons: **Draft follow-up**, **I sent it**, **Snooze 3 days**.
+
+**New API surface**
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET/POST` | `/api/contacts` | List people (filter by company) or add one by hand |
+| `POST` | `/api/contacts/extract` | Store addresses found by the extension (validated, de-duplicated) |
+| `PATCH/DELETE` | `/api/contacts/{id}` | Edit or remove a contact |
+| `GET` | `/api/outreach` | The follow-up queue with application, contact and reminder state |
+| `POST` | `/api/outreach/plan/{application_id}` | (Re)schedule the three steps |
+| `POST` | `/api/outreach/{id}/draft` | Gemini draft, cached per step (`?regenerate=true` to refresh) |
+| `PATCH` | `/api/outreach/{id}` | Save edits to subject/body |
+| `POST` | `/api/outreach/{id}/sent` \| `/skip` \| `/snooze` | Record the outcome, keep the plan honest |
+| `POST` | `/api/outreach/preview` | One-off draft (e.g. a referral ask) without scheduling |
+
+**Configuration**
+
+```bash
+GEMINI_API_KEY=            # optional; https://aistudio.google.com/apikey
+GEMINI_MODEL=gemini-2.5-flash
+FOLLOWUP_FIRST_DAYS=7      # first follow-up
+FOLLOWUP_SECOND_DAYS=5     # gap before the nudge
+FOLLOWUP_FINAL_DAYS=12     # gap before the referral ask / final note
+```
+
+---
+
 ## 02. Security & Remediation Enhancements
 
 A rigorous technical audit identified and resolved all production blockers across Phases 3 and 3.1:
@@ -172,6 +210,11 @@ Dashboard opens at `http://localhost:3000`.
 3. Framework preset: **Next.js**.
 4. Configure environment variables:
    - `BACKEND_PROXY_URL`: URL of your deployed FastAPI service.
+
+### Follow-up Autopilot (Gemini)
+1. Optional but recommended: create a key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and set `GEMINI_API_KEY` on the backend service.
+2. Without it, drafts fall back to the built-in template and every other part of the Autopilot keeps working.
+3. Contact data and draft bodies live in `contacts` / `outreach_messages`; the worker role may read only step labels, never addresses or drafts.
 
 ### Telegram Assistant (BotFather) & Webhook CLI
 1. Message `@BotFather` on Telegram and create a new bot via `/newbot`.
