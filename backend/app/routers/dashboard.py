@@ -44,13 +44,13 @@ async def get_dashboard_summary(
     now = now_iso()
     cursor_steps_due = await conn.execute(
         """SELECT count(*) as due_count FROM outreach_messages
-           WHERE user_id = ? AND status = 'scheduled' AND datetime(due_at) <= datetime(?)""",
+           WHERE user_id = ? AND status = 'scheduled' AND due_at <= ?""",
         (user_id, now),
     )
     steps_due_row = await cursor_steps_due.fetchone()
     cursor_rem = await conn.execute(
         """SELECT count(*) as due_count FROM reminders r
-           WHERE r.user_id = ? AND r.status IN ('pending', 'snoozed') AND datetime(r.reminder_at) <= datetime(?)
+           WHERE r.user_id = ? AND r.status IN ('pending', 'snoozed') AND r.reminder_at <= ?
              AND NOT EXISTS (SELECT 1 FROM outreach_messages o WHERE o.reminder_id = r.id)""",
         (user_id, now),
     )
