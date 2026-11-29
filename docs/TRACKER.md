@@ -8,11 +8,11 @@
 
 | Field | Current State |
 | --- | --- |
-| **Active Phase** | **Phase 3 Complete** — Ready for **Phase 4: Usage Metering & UPI Validation Readiness** |
-| **Last Completed Work** | Phase 3: Pre-apply Fit Check (`POST /api/applications/fit-check` + Chrome extension **Check fit** card), LinkedIn Referral DM (`kind="referral_dm"` `<65`w mode in `FollowUpModal` & `/outreach`), 1-click Interview Prep Brief (`POST /api/applications/{id}/prep` + `InterviewPrepCard` drawer + auto Telegram push on `Interview` transition), NL Telegram mobile capture, rebuilt `applyrecall-extension.zip`, and 4 new Phase 3 tests |
-| **Latest Code Commit** | Updated on push of Phase 3 (`test_phase3_features.py` + Phase 3 implementation) |
+| **Active Phase** | **Phase 0 Polish Complete (Indian Portals Audited)** — Ready for Live URL Smoke Test & Campus Testing |
+| **Last Completed Work** | Indian Job Portal Audit (`Internshala`, `Unstop`, `Superset`, `Wellfound`, `Naukri`) in `extension/content.js`, added `scripts/test_extension_portal_audit.js`, and rebuilt `dashboard/public/applyrecall-extension.zip` |
+| **Latest Code Commit** | Updated on push of Indian Portal Audit (`42146f2` reverted Phase 4 cleanly prior to this) |
 | **Frontend Check** | `cd dashboard; npx tsc --noEmit` — **PASSED (0 errors)** |
-| **Extension Prompt Tests** | `node scripts/test_extension_prompt_rules.js` — **PASSED** (`all project prompt cases passed`) |
+| **Extension Tests** | `node scripts/test_extension_prompt_rules.js` & `node scripts/test_extension_portal_audit.js` — **PASSED** |
 | **Backend Tests (`pytest`)** | **60 passed, 13 skipped** (all local SQLite tests pass; live Postgres integration tests skip without `TEST_DATABASE_URL`) |
 | **Next Immediate Action** | 1. Confirm production env vars (Vercel Supabase keys + Render `GEMINI_API_KEY` + DB `005` migration)<br>2. Start **Phase 4**: Usage metering (`006_plans_and_usage.sql`), `require_ai_credit` limits, and Placement Pass upgrade modal |
 
@@ -56,7 +56,7 @@ Legend: `[x]` Done · `[~]` In Progress · `[!]` Blocked / Needs User Action · 
 - [!] **Vercel Environment Variables:** Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel project settings *(User confirmed they will set this; currently shows friendly message `"Sign-in is temporarily unavailable"` if unset)*.
 - [!] **Backend Environment Variables:** Confirm `GEMINI_API_KEY` and `AUTO_MIGRATE=true` (or run `005_outreach_autopilot.sql`) on production backend host (Render).
 - [ ] **End-to-End Smoke Test on Live URLs:** Sign up → Upload resume → Pair extension → Autofill 1 form → Confirm logged in `/overview` and `/outreach`.
-- [ ] **Indian Job Portal Audit (`extension/content.js`):** Test field detection on Internshala, Wellfound, Unstop, Superset alongside Greenhouse/Lever/Workday/Ashby.
+- [x] **Indian Job Portal Audit (`extension/content.js`):** Audited & upgraded job detection, MUI/Angular Material/Internshala prompt traversal, Indian field rules (`Current Location`, `WhatsApp`, `Institute`, `Department`/`Stream`, `Passout Year` + CGPA guard), modal isolation, and SPA click submit detection (`scripts/test_extension_portal_audit.js`).
 
 ### Phase 1 — Unified Gemini Brain & 30s Onboarding *(Completed)*
 - [x] Refactor `backend/app/services/ai.py` with shared `generate_json(...)` Gemini helper + retry/fallback.

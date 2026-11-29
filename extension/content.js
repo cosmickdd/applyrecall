@@ -69,23 +69,34 @@
     return deepQueryAll("[id]").find((el) => el.id === id) || null;
   }
 
-  function isVisible(el) {
+  function isRenderedBox(el) {
     if (!el || !el.getBoundingClientRect) return false;
-    if (el.getClientRects().length === 0) return false;
+    if (el.hidden || el.getClientRects().length === 0) return false;
     let style;
     try {
       style = window.getComputedStyle(el);
     } catch (_) {
       return true;
     }
-    if (!style) return true;
-    return style.visibility !== "hidden" && style.display !== "none";
+    return !style || (style.visibility !== "hidden" && style.display !== "none");
+  }
+
+  function isVisible(el) {
+    if (!isRenderedBox(el)) return false;
+    if (el.getAttribute("aria-hidden") === "true") return false;
+    try {
+      if (el.closest && el.closest("[aria-hidden='true'], [inert], [hidden]")) return false;
+    } catch (_) {}
+    return true;
   }
 
   function readValue(el) {
     if (!el) return "";
-    if (el.getAttribute && el.getAttribute("contenteditable") === "true") {
-      return (el.innerText || "").trim();
+    if (
+      (el.getAttribute && el.getAttribute("contenteditable") === "true") ||
+      (el.getAttribute && el.getAttribute("role") === "textbox" && el.getAttribute("aria-multiline") === "true")
+    ) {
+      return (el.innerText || el.textContent || "").trim();
     }
     if (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       return (el.value || "").trim();
@@ -231,7 +242,123 @@
       .map(({ email, kind }) => ({ email, kind }));
   }
 
-  // 1. Intelligent Job Detection across Web, Schema.org, and ATS platforms
+  const PORTAL_NOISE_RE = /^(internshala|unstop|superset|join\s*superset|joinsuperset|wellfound|angel\.?co|naukri(?:\.com)?|linkedin|indeed)$/i;
+
+  function cleanPortalText(raw) {
+    return (raw || "").replace(/\s+/g, " ").trim();
+  }
+
+  function isPortalBrand(value) {
+    const cleaned = cleanPortalText(value);
+    return !cleaned || PORTAL_NOISE_RE.test(cleaned);
+  }
+
+  function firstVisibleText(selectors, root = document, includeAriaHiddenBg = false) {
+    for (const sel of selectors) {
+      let nodes = [];
+      try {
+        nodes = root.querySelectorAll(sel);
+      } catch (_) {
+        nodes = [];
+      }
+      for (const node of nodes) {
+        if (!(includeAriaHiddenBg ? isRenderedBox(node) : isVisible(node))) continue;
+        const text = cleanPortalText(node.innerText || node.textContent || "");
+        if (text && text.length >= 2 && text.length <= 140) return text;
+      }
+    }
+    return "";
+  }
+
+  function extractIndianPortalContext(atsPlatform, pathname) {
+    let company = "";
+    let position = "";
+    let location = "";
+
+    if (atsPlatform === "Internshala") {
+      position = firstVisibleText([
+        ".profile .heading_4_5",
+        ".heading_section h1",
+        ".internship_details h1",
+        ".job_details h1",
+        ".profile h1",
+        "h1",
+      ]);
+      const rawComp = firstVisibleText([
+        ".company_name a",
+        ".company_name",
+        ".company-name",
+        "a.link_display_like_text[href*='employer']",
+        "a[href*='/company/']",
+        "[class*='company_name']",
+      ]);
+      if (!isPortalBrand(rawComp)) company = rawComp;
+      location = firstVisibleText(["#location_names a", "#location_names", ".location_link"]);
+      if (!company) {
+        const slugMatch = pathname.match(/-at-([a-z0-9-]+?)(?:\d+)?\/?$/i);
+        if (slugMatch && !isPortalBrand(slugMatch[1])) {
+          company = formatCompanyName(slugMatch[1]);
+        }
+      }
+    } else if (atsPlatform === "Unstop") {
+      position = firstVisibleText([
+        "[role='dialog'] h1",
+        "[role='dialog'] h2",
+        ".cptn h1",
+        "main h1",
+        "h1",
+      ]);
+      const rawComp = firstVisibleText([
+        "a[href*='/c/']",
+        "[class*='organization']",
+        "[class*='organisation']",
+        "[class*='company-name']",
+        "[class*='companyName']",
+        ".cptn .sub-heading",
+        ".cptn a",
+      ]);
+      if (!isPortalBrand(rawComp)) company = rawComp;
+    } else if (atsPlatform === "Superset") {
+      const dialog = document.querySelector("[role='dialog']");
+      const scope = dialog || document.querySelector("main") || document;
+      const posSelectors = [
+        "[data-testid*='job-title' i]",
+        "[data-testid*='profile-title' i]",
+        "[class*='jobTitle' i]",
+        "[class*='job-title' i]",
+        "h1",
+        "h2",
+      ];
+      const compSelectors = [
+        "[data-testid*='company' i]",
+        "[class*='companyName' i]",
+        "[class*='company-name' i]",
+        "[class*='organization' i]",
+      ];
+      const rawPos =
+        firstVisibleText(posSelectors, scope) ||
+        firstVisibleText(posSelectors, document, true);
+      if (rawPos && !/^(complete application|apply now|application form|job profile|superset)$/i.test(rawPos)) {
+        position = rawPos;
+      }
+      const rawComp =
+        firstVisibleText(compSelectors, scope) ||
+        firstVisibleText(compSelectors, document, true);
+      if (!isPortalBrand(rawComp)) company = rawComp;
+    } else if (atsPlatform === "Wellfound") {
+      position = firstVisibleText(["h1"]);
+      const rawComp = firstVisibleText(["[data-test*='CompanyName']", "a[href*='/company/'] h2", "a[href*='/company/']"]);
+      if (!isPortalBrand(rawComp)) company = rawComp;
+    } else if (atsPlatform === "Naukri") {
+      position = firstVisibleText([".jd-header-title", "h1"]);
+      const rawComp = firstVisibleText([".jd-header-comp-name a", ".jd-header-comp-name"]);
+      if (!isPortalBrand(rawComp)) company = rawComp;
+    }
+
+    return { company, position, location };
+  }
+
+  // 1. Intelligent Job Detection across Web, Schema.org, Indian portals, and ATS platforms
   function extractJobContext() {
     let company = "";
     let position = "";
@@ -243,7 +370,7 @@
     const hostname = window.location.hostname.toLowerCase();
     const pathname = window.location.pathname;
 
-    // A. Detect Known ATS Platforms
+    // A. Detect Known ATS & Job Platforms
     if (hostname.includes("greenhouse.io")) {
       atsPlatform = "Greenhouse";
       const parts = pathname.split("/").filter(Boolean);
@@ -270,6 +397,16 @@
       if (sub && sub !== "www") {
         company = formatCompanyName(sub);
       }
+    } else if (hostname.includes("internshala.com")) {
+      atsPlatform = "Internshala";
+    } else if (hostname.includes("unstop.com")) {
+      atsPlatform = "Unstop";
+    } else if (hostname.includes("joinsuperset.com")) {
+      atsPlatform = "Superset";
+    } else if (hostname.includes("wellfound.com") || hostname.includes("angel.co")) {
+      atsPlatform = "Wellfound";
+    } else if (hostname.includes("naukri.com")) {
+      atsPlatform = "Naukri";
     } else if (hostname.includes("smartrecruiters.com")) {
       atsPlatform = "SmartRecruiters";
     } else if (hostname.includes("taleo.net") || hostname.includes("oraclecloud.com")) {
@@ -282,62 +419,91 @@
       atsPlatform = "Indeed";
     }
 
-    // B. Check JSON-LD for JobPosting (Highest fidelity)
-    const scripts = document.querySelectorAll('script[type="application/ld+json"]');
-    for (const script of scripts) {
-      try {
-        const data = JSON.parse(script.textContent);
-        const postings = Array.isArray(data) ? data : [data];
-        for (const item of postings) {
-          if (item["@type"] === "JobPosting") {
-            position = item.title || item.name || position;
-            if (item.hiringOrganization) {
-              company = item.hiringOrganization.name || company;
-            }
-            description = item.description || description;
-            if (item.jobLocation) {
-              if (typeof item.jobLocation === "string") location = item.jobLocation;
-              else if (item.jobLocation.address) {
-                const a = item.jobLocation.address;
-                location = [a.addressLocality, a.addressRegion, a.addressCountry].filter(Boolean).join(", ");
-              }
-            }
-            employmentType = item.employmentType || employmentType;
-            break;
-          }
-        }
-      } catch (_) {}
+    const isSpaPortal = atsPlatform === "Unstop" || atsPlatform === "Superset";
+    const isMultiEmployerBoard = [
+      "Internshala", "Unstop", "Superset", "Wellfound", "Naukri", "LinkedIn", "Indeed",
+    ].includes(atsPlatform);
+
+    // B. Prefer live DOM on Indian portals first so SPA navigation or modals stay accurate
+    if (["Internshala", "Unstop", "Superset", "Wellfound", "Naukri"].includes(atsPlatform)) {
+      const portalMeta = extractIndianPortalContext(atsPlatform, pathname);
+      if (portalMeta.company) company = portalMeta.company;
+      if (portalMeta.position) position = portalMeta.position;
+      if (portalMeta.location) location = portalMeta.location;
     }
 
-    // C. Check Meta tags
-    if (!position) {
-      const ogTitle = document.querySelector('meta[property="og:title"]')?.content ||
-                       document.querySelector('meta[name="twitter:title"]')?.content;
+    // C. Check JSON-LD for JobPosting (Highest fidelity for server-rendered & ATS pages)
+    if (!isSpaPortal || !company || !position) {
+      const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (const script of scripts) {
+        try {
+          const data = JSON.parse(script.textContent);
+          const postings = Array.isArray(data) ? data : [data];
+          for (const item of postings) {
+            if (item["@type"] === "JobPosting") {
+              position = position || item.title || item.name || "";
+              if (!company && item.hiringOrganization && !isPortalBrand(item.hiringOrganization.name)) {
+                company = item.hiringOrganization.name;
+              }
+              description = item.description || description;
+              if (!location && item.jobLocation) {
+                if (typeof item.jobLocation === "string") location = item.jobLocation;
+                else if (item.jobLocation.address) {
+                  const a = item.jobLocation.address;
+                  location = [a.addressLocality, a.addressRegion, a.addressCountry].filter(Boolean).join(", ");
+                }
+              }
+              employmentType = item.employmentType || employmentType;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    // D. Check Meta tags & Document Title (stripped of portal suffix)
+    const stripPortalSuffix = (rawTitle) =>
+      (rawTitle || "")
+        .replace(/(?:\s*(?:\||\/\/|-|–)\s*(?:Internshala|Unstop|Superset|Join\s*Superset|Wellfound|Naukri(?:\.com)?|LinkedIn|Indeed))+$/i, "")
+        .trim();
+
+    if (!position || !company) {
+      const ogTitle = stripPortalSuffix(
+        document.querySelector('meta[property="og:title"]')?.content ||
+        document.querySelector('meta[name="twitter:title"]')?.content ||
+        document.title
+      );
       if (ogTitle) {
-        const parts = ogTitle.split(/ at | - | \| |: /i);
+        const atMatch = ogTitle.match(/^(.+?)\s+at\s+([^|\-–/:]+)$/i);
+        const parts = atMatch ? [atMatch[1], atMatch[2]] : ogTitle.split(/ - | \| | \/\/ |: /i);
         if (parts.length >= 2) {
-          position = parts[0].trim();
-          company = company || formatCompanyName(parts[1].trim());
-        } else {
-          position = ogTitle.trim();
+          if (!position) position = parts[0].trim();
+          const candidateComp = parts[1].trim();
+          if (!company && !isPortalBrand(candidateComp)) {
+            company = formatCompanyName(candidateComp);
+          }
+        } else if (!position && !isPortalBrand(ogTitle)) {
+          position = ogTitle;
         }
       }
     }
 
-    // D. Check Headings & Document Title
+    // E. Check Headings & Document Title
     if (!position) {
       const h1 = document.querySelector("h1");
-      if (h1 && h1.innerText.trim()) {
+      if (h1 && h1.innerText.trim() && !isPortalBrand(h1.innerText.trim())) {
         position = h1.innerText.trim();
       } else {
-        position = document.title.split(/ - | \| /)[0].trim() || "Applicant Role";
+        const cleanedDoc = stripPortalSuffix(document.title);
+        position = (cleanedDoc ? cleanedDoc.split(/ - | \| /)[0].trim() : "") || "Applicant Role";
       }
     }
 
-    if (!company) {
+    if (!company && !isMultiEmployerBoard) {
       const hostParts = window.location.hostname.split(".");
       if (hostParts.length > 1) {
-        company = formatCompanyName(hostParts[hostParts.length - 2]);
+        const derived = formatCompanyName(hostParts[hostParts.length - 2]);
+        if (!isPortalBrand(derived)) company = derived;
       } else {
         company = "Target Company";
       }
@@ -345,7 +511,7 @@
 
     if (!description) {
       const jdNode =
-        document.querySelector('[class*="job-description"], [class*="jobDescription"], [id*="job-description"], [data-testid*="job-description"]') ||
+        document.querySelector('[class*="job-description"], [class*="jobDescription"], [id*="job-description"], [data-testid*="job-description"], .internship_details, .detail_view, .about_company_desc, [class*="job-desc"]') ||
         document.querySelector("article") ||
         document.querySelector("main");
       if (jdNode && jdNode.innerText) {
@@ -433,13 +599,61 @@
     if (el.getAttribute("aria-label")) return el.getAttribute("aria-label").trim();
     if (el.getAttribute("title")) return el.getAttribute("title").trim();
 
-    // E. Sibling or parent container label (Common in Workday, Lever, modern React forms)
-    const container = el.closest(".form-group, .field, [class*='field'], [class*='input'], [class*='form-item'], [data-automation-id]");
-    if (container) {
-      const containerLabel = container.querySelector("label, [class*='label'], [class*='title'], [class*='prompt'], legend");
-      if (containerLabel && containerLabel !== el && containerLabel.innerText.trim()) {
-        return containerLabel.innerText.trim();
+    // E. Sibling or parent container label (Common in Internshala, MUI, Angular Material, Workday, Lever)
+    const containerSel = [
+      ".assessment_question",
+      "[class*='assessment']",
+      "[class*='question']",
+      ".MuiFormControl-root",
+      "mat-form-field",
+      "[class*='form-field']",
+      "[class*='form-item']",
+      "[class*='form-control']",
+      ".form-group",
+      ".field",
+      "[class*='field']",
+      "[class*='input']",
+      "[data-automation-id]",
+    ].join(", ");
+    const labelSel = [
+      "mat-label",
+      ".MuiInputLabel-root",
+      ".MuiFormLabel-root",
+      ".question_heading",
+      "[class*='question_heading']",
+      "[class*='question-heading']",
+      "[class*='question-text']",
+      "label",
+      "[class*='label']",
+      "[class*='title']",
+      "[class*='prompt']",
+      "legend",
+    ].join(", ");
+
+    let cursor = el;
+    for (let depth = 0; cursor && cursor !== document.body && depth < 5; depth += 1) {
+      const container = cursor.closest ? cursor.closest(containerSel) : null;
+      if (!container || container === document.body) break;
+      const fieldCount = deepQueryAllWithin(container, "input, textarea, select, [role='combobox']").filter(
+        (candidate) => candidate.type !== "hidden" && candidate.getAttribute("aria-hidden") !== "true"
+      ).length;
+      if (fieldCount <= 3) {
+        let candidates = [];
+        try {
+          candidates = Array.from(container.querySelectorAll(labelSel));
+        } catch (_) {
+          candidates = [];
+        }
+        const matchedLabel = candidates.find((node) => {
+          if (node === el || (node.contains && node.contains(el))) return false;
+          const txt = (node.innerText || node.textContent || "").trim();
+          return txt.length > 0 && txt.length <= 350;
+        });
+        if (matchedLabel) {
+          return (matchedLabel.innerText || matchedLabel.textContent || "").replace(/\s+/g, " ").trim();
+        }
       }
+      cursor = container.parentElement;
     }
 
     // F. Placeholder
@@ -458,16 +672,38 @@
     "textarea",
     "select",
     "[contenteditable='true']",
+    "[role='textbox'][aria-multiline='true']",
     "[role='combobox']",
-    "button[aria-haspopup='listbox' i]",
-    "button[aria-haspopup='tree' i]",
+    "[aria-haspopup='listbox' i]",
+    "[aria-haspopup='tree' i]",
+    "mat-select",
   ].join(", ");
 
   const UNFILLABLE_TYPES = ["hidden", "submit", "button", "reset", "checkbox", "radio", "file", "password"];
   const LISTBOX_POPUPS = ["listbox", "tree"];
 
+  function isSearchOrFilterField(el) {
+    if (!el) return false;
+    const role = (el.getAttribute && el.getAttribute("role") ? el.getAttribute("role") : "").toLowerCase();
+    if (role === "combobox" || (el.closest && el.closest("[role='combobox']"))) return false;
+    const type = (el.type || "").toLowerCase();
+    const hint = `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${(el.getAttribute && el.getAttribute("aria-label")) || ""}`.toLowerCase();
+    if (el.closest && el.closest("[role='search'], nav, header") && !el.closest("[role='dialog'], main form")) {
+      return true;
+    }
+    if ((type === "search" || hint.trim().startsWith("search")) && /^(?:search|find)\s+(?:internships|jobs|opportunities|companies|skills|courses)/i.test(el.placeholder || hint)) {
+      return true;
+    }
+    return false;
+  }
+
   function elementType(el) {
-    if (el.getAttribute && el.getAttribute("contenteditable") === "true") return "contenteditable";
+    if (
+      (el.getAttribute && el.getAttribute("contenteditable") === "true") ||
+      (el.getAttribute && el.getAttribute("role") === "textbox" && el.getAttribute("aria-multiline") === "true")
+    ) {
+      return "contenteditable";
+    }
     if (el.tagName === "SELECT") return "select";
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return (el.type || "text").toLowerCase();
     return (el.getAttribute("role") || el.tagName).toLowerCase();
@@ -475,16 +711,17 @@
 
   function isFillableField(el) {
     if (!el) return false;
+    if (isSearchOrFilterField(el)) return false;
     const tag = el.tagName ? el.tagName.toLowerCase() : "";
 
     if (tag === "input") {
       const type = (el.type || "text").toLowerCase();
       if (UNFILLABLE_TYPES.includes(type)) return false;
-    } else if (tag === "button") {
-      // A button is only worth filling when it opens a dropdown we can choose from.
+    } else if (tag === "button" || tag === "div" || tag === "span" || tag === "mat-select") {
       const popup = (el.getAttribute("aria-haspopup") || "").toLowerCase();
       const role = (el.getAttribute("role") || "").toLowerCase();
-      if (!LISTBOX_POPUPS.includes(popup) && !["combobox", "button"].includes(role)) return false;
+      if (tag === "mat-select") return true;
+      if (!LISTBOX_POPUPS.includes(popup) && role !== "combobox") return false;
     }
 
     if (isSensitiveField(el)) return false;
@@ -500,7 +737,9 @@
       if (!isVisible(el)) continue;
 
       const prompt = getFieldPrompt(el);
-      const isContentEditable = el.getAttribute("contenteditable") === "true";
+      const isContentEditable =
+        el.getAttribute("contenteditable") === "true" ||
+        (el.getAttribute("role") === "textbox" && el.getAttribute("aria-multiline") === "true");
       const isLongText = isContentEditable || el.tagName.toLowerCase() === "textarea" || (el.type === "text" && (prompt.length > 30 || (el.rows && el.rows > 2)));
       const currentValue = readValue(el);
       const rawMaxLen = el.getAttribute("maxlength");
@@ -571,8 +810,13 @@
     if (!element || value === null || value === undefined) return false;
     const strVal = String(value);
 
-    // Handle ContentEditable elements
-    if (element.getAttribute("contenteditable") === "true") {
+    // Handle ContentEditable / multiline textbox elements
+    if (
+      element.getAttribute("contenteditable") === "true" ||
+      (element.getAttribute("role") === "textbox" &&
+        element.getAttribute("aria-multiline") === "true" &&
+        element.tagName !== "TEXTAREA")
+    ) {
       try {
         element.focus();
         element.innerText = strVal;
@@ -661,21 +905,22 @@
     return best;
   }
 
-  // 8. Custom dropdown support (Workday / Lever / Ashby listboxes, not native <select>)
+  // 8. Custom dropdown support (MUI / Angular Material / Workday / Lever / Ashby listboxes)
   function getComboboxTrigger(el) {
     if (!el) return null;
     if (el.tagName === "SELECT" || el.tagName === "TEXTAREA") return null;
 
     const role = (el.getAttribute("role") || "").toLowerCase();
     const hasPopup = (el.getAttribute("aria-haspopup") || "").toLowerCase();
+    const tag = (el.tagName || "").toLowerCase();
 
-    if (role === "combobox") return el;
+    if (role === "combobox" || tag === "mat-select") return el;
     if (hasPopup === "listbox" || hasPopup === "tree") return el;
     if (el.getAttribute("aria-expanded") && el.getAttribute("aria-controls")) return el;
 
     // Inputs/buttons wrapped in a custom-select container
     const wrapper = el.closest(
-      "[role='combobox'], [class*='select__control'], [class*='combobox'], [data-automation-id*='dropdown']"
+      "[role='combobox'], [class*='select__control'], [class*='combobox'], [class*='MuiSelect'], mat-select, [data-automation-id*='dropdown']"
     );
     if (wrapper) {
       const inner = wrapper.querySelector("[role='combobox'], [aria-haspopup='listbox' i], [aria-expanded]");
@@ -687,9 +932,13 @@
   const OPTION_SELECTOR = [
     "[role='option']",
     "li[role='option']",
+    "mat-option",
+    ".mat-mdc-option",
+    ".MuiMenuItem-root",
     "[data-automation-id='promptOption']",
     "[role='listbox'] li",
     ".select__option",
+    ".ant-select-item-option",
   ].join(", ");
 
   function visibleOptions(trigger) {
@@ -793,7 +1042,13 @@
     if (!pick) return false;
 
     simulateClick(options[pick.index]);
-    await sleep(120);
+    await waitFor(
+      () =>
+        (clickTarget.getAttribute("aria-expanded") || "").toLowerCase() === "false" ||
+        verifyComboboxValue(clickTarget, target, pick.label),
+      350,
+      50
+    );
 
     return verifyComboboxValue(clickTarget, target, pick.label);
   }
@@ -1220,21 +1475,23 @@
   function educationFieldMapping(el, education) {
     const info = describeField(el);
     const text = info.text;
-    if (/\b(gpa|grade|percentage|level|type|honou?rs|distinction)\b/.test(text)) return null;
+    if (/\b(cgpa|sgpa|gpa|grade|marks|percentage|score|backlog|arrears?|level|type|honou?rs|distinction)\b/.test(text)) {
+      return null;
+    }
 
-    if (/\b(graduation|grad|completion|passing|end year)\b/.test(text) && /\b(year|date)\b/.test(text)) {
+    if (/\b(graduation|grad|completion|passing|passout|pass out|end year|batch)\b/.test(text) && /\b(year|date|batch)\b/.test(text)) {
       return education.graduation_year ? { label: "Graduation year", value: education.graduation_year } : null;
     }
-    if (/\b(school|university|college|institution|academy)\b/.test(text)) {
+    if (/\b(school|university|college|institute|institution|academy)\b/.test(text)) {
       return education.college ? { label: "School", value: education.college } : null;
     }
-    if (/\b(degree|qualification|diploma)\b/.test(text)) {
+    if (/\b(degree|qualification|diploma|course)\b/.test(text) && !/\bcoursework\b/.test(text)) {
       return education.degree ? { label: "Degree", value: education.degree } : null;
     }
-    if (/\b(field of study|major|discipline|subject|speciali[sz]ation|branch|stream)\b/.test(text)) {
+    if (/\b(field of study|major|discipline|subject|speciali[sz]ation|branch|stream|department)\b/.test(text)) {
       return education.branch ? { label: "Field of study", value: education.branch } : null;
     }
-    if (/\byear\b/.test(text)) {
+    if (/\b(year|batch)\b/.test(text)) {
       return education.graduation_year ? { label: "Year", value: education.graduation_year } : null;
     }
     return null;
@@ -1560,7 +1817,9 @@
       if (!isFillableField(el)) continue;
       if (!isVisible(el)) continue;
 
-      const isContentEditable = el.getAttribute("contenteditable") === "true";
+      const isContentEditable =
+        el.getAttribute("contenteditable") === "true" ||
+        (el.getAttribute("role") === "textbox" && el.getAttribute("aria-multiline") === "true");
       const prompt = getFieldPrompt(el).toLowerCase().trim();
       const name = (el.name || "").toLowerCase().replace(/[-_]/g, " ").trim();
       const id = (el.id || "").toLowerCase().replace(/[-_]/g, " ").trim();
@@ -1635,17 +1894,23 @@
         combined.includes("phone") ||
         combined.includes("mobile") ||
         combined.includes("telephone") ||
+        combined.includes("whatsapp") ||
+        combined.includes("contact no") ||
+        combined.includes("contact number") ||
         combined.includes("cell") ||
         autocomplete === "tel"
       ) {
         fillVal = profile.phone;
         matchedLabel = "Phone Number";
       }
-      // 6. City / Address City
+      // 6. City / Current Location
       else if (
         combined.includes("city") ||
         autocomplete === "address level2" ||
-        combined.includes("current city")
+        combined.includes("current city") ||
+        combined.includes("current location") ||
+        combined.includes("present location") ||
+        combined.includes("hometown")
       ) {
         fillVal = profile.city;
         matchedLabel = "City";
@@ -1659,44 +1924,58 @@
         fillVal = profile.country;
         matchedLabel = "Country";
       }
-      // 8. University / College / Institution
+      // 8. University / College / Institute
       else if (
         combined.includes("college") ||
         combined.includes("university") ||
         combined.includes("school") ||
+        combined.includes("institute") ||
         combined.includes("institution") ||
+        combined.includes("alma mater") ||
         combined.includes("campus")
       ) {
         fillVal = profile.college;
         matchedLabel = "University";
       }
-      // 9. Field of study / Major / Branch
+      // 9. Field of study / Major / Branch / Department / Stream
       else if (
-        combined.includes("field of study") ||
-        combined.includes("major") ||
-        combined.includes("branch") ||
-        combined.includes("specialization") ||
-        combined.includes("specialisation")
+        !/\b(cgpa|sgpa|gpa|percentage|marks|backlog|arrears?)\b/.test(combined) &&
+        (combined.includes("field of study") ||
+          combined.includes("major") ||
+          combined.includes("branch") ||
+          combined.includes("stream") ||
+          combined.includes("department") ||
+          combined.includes("discipline") ||
+          combined.includes("specialization") ||
+          combined.includes("specialisation"))
       ) {
         fillVal = profile.branch || profile.degree;
         matchedLabel = "Field of Study";
       }
-      // 9b. Degree / Program
+      // 9b. Degree / Program / Course
       else if (
-        combined.includes("degree") ||
-        combined.includes("program") ||
-        combined.includes("qualification")
+        !/\b(cgpa|sgpa|gpa|percentage|marks|backlog|arrears?)\b/.test(combined) &&
+        (combined.includes("degree") ||
+          combined.includes("program") ||
+          combined.includes("qualification") ||
+          (combined.includes("course") && !combined.includes("coursework")))
       ) {
         fillVal = profile.degree || profile.branch;
         matchedLabel = "Degree";
       }
-      // 10. Graduation Year
+      // 10. Graduation / Passout Year
       else if (
-        combined.includes("graduation year") ||
-        combined.includes("grad year") ||
-        combined.includes("year of graduation") ||
-        combined.includes("expected graduation") ||
-        combined.includes("completion year")
+        !/\b(cgpa|sgpa|gpa|percentage|marks|backlog|arrears?)\b/.test(combined) &&
+        (combined.includes("graduation year") ||
+          combined.includes("grad year") ||
+          combined.includes("year of graduation") ||
+          combined.includes("expected graduation") ||
+          combined.includes("completion year") ||
+          combined.includes("passing year") ||
+          combined.includes("year of passing") ||
+          combined.includes("passout") ||
+          combined.includes("pass out") ||
+          /\bbatch\b/.test(combined))
       ) {
         fillVal = profile.graduation_year;
         matchedLabel = "Graduation Year";
@@ -1851,7 +2130,9 @@
     const seenPrompts = new Set();
     for (const el of deepQueryAll(FIELD_SELECTOR)) {
       if (!isFillableField(el) || !isVisible(el)) continue;
-      const isContentEditable = el.getAttribute("contenteditable") === "true";
+      const isContentEditable =
+        el.getAttribute("contenteditable") === "true" ||
+        (el.getAttribute("role") === "textbox" && el.getAttribute("aria-multiline") === "true");
       if (el.tagName !== "TEXTAREA" && !isContentEditable) continue;
 
       const prompt = getFieldPrompt(el).trim();
@@ -1869,20 +2150,64 @@
     return captured.slice(0, 10);
   }
 
-  // 10. Monitor Form Submission
+  // 10. Monitor Form & SPA Application Submissions
+  let _lastSubmitSignalAt = 0;
+
+  function dispatchSubmissionDetected() {
+    const now = Date.now();
+    if (now - _lastSubmitSignalAt < 1500) return;
+    _lastSubmitSignalAt = now;
+    const learned = captureEditedEssays();
+    if (learned.length > 0) {
+      chrome.runtime.sendMessage({ type: "LEARNED_ANSWERS_CAPTURED", answers: learned });
+    }
+    chrome.runtime.sendMessage({ type: "APPLICATION_SUBMIT_DETECTED" });
+  }
+
   document.addEventListener("submit", function (e) {
     const form = e.target;
-    if (form && form.elements) {
-      const inputs = Array.from(form.elements).filter(el =>
-        el.tagName !== "BUTTON" && el.type !== "submit" && el.type !== "hidden"
-      );
-      if (inputs.length >= 2) {
-        const learned = captureEditedEssays();
-        if (learned.length > 0) {
-          chrome.runtime.sendMessage({ type: "LEARNED_ANSWERS_CAPTURED", answers: learned });
-        }
-        chrome.runtime.sendMessage({ type: "APPLICATION_SUBMIT_DETECTED" });
-      }
+    if (!form) return;
+    const role = (form.getAttribute && form.getAttribute("role")) || "";
+    if (role === "search") return;
+
+    const actionables = deepQueryAllWithin(form, FIELD_SELECTOR).filter((el) => isFillableField(el));
+    const hasEssay = actionables.some(
+      (el) =>
+        (el.tagName === "TEXTAREA" || el.getAttribute("contenteditable") === "true") &&
+        readValue(el).length >= 15
+    );
+    if (actionables.length >= 2 || hasEssay) {
+      dispatchSubmissionDetected();
+    }
+  }, true);
+
+  const SUBMIT_BUTTON_RE = /^(?:submit(?:\s+(?:my|your))?(?:\s+application)?|apply(?:\s+now)?|confirm\s*(?:&|and)?\s*apply|save\s*(?:&|and)?\s*apply|finish(?:\s+application)?|send\s+application|complete\s+application)$/i;
+
+  document.addEventListener("click", function (e) {
+    const rawTarget = e.target;
+    if (!rawTarget || !rawTarget.closest) return;
+    const btn = rawTarget.closest("button, [role='button'], input[type='submit']");
+    if (!btn || btn.disabled || btn.getAttribute("aria-disabled") === "true") return;
+    if (btn.closest("nav, header, [role='search']")) return;
+
+    const label = (btn.tagName === "INPUT" ? btn.value : (btn.innerText || btn.textContent || ""))
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!label || label.length > 45 || !SUBMIT_BUTTON_RE.test(label)) return;
+
+    // For native <button type="submit"> inside a form, wait for the synchronous submit listener first.
+    const form = btn.closest("form");
+    const btnType = (btn.getAttribute("type") || "").toLowerCase();
+    if (form && (btnType === "submit" || (btn.tagName === "BUTTON" && !btnType))) {
+      return;
+    }
+
+    const scope = btn.closest("[role='dialog']") || form || document.body;
+    const hasFilledField = deepQueryAllWithin(scope, FIELD_SELECTOR).some(
+      (el) => isFillableField(el) && isVisible(el) && readValue(el).length > 0
+    );
+    if (hasFilledField) {
+      dispatchSubmissionDetected();
     }
   }, true);
 
