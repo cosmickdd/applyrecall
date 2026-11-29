@@ -303,7 +303,7 @@ export function ColdEmailCrowdHero({ brand = "ApplyRecall", data = DEFAULT_DATA,
         </div>
       </div></header>
       <main className="hero">
-        <h1><span className="ph p1"><span className="w">Apply</span> <span className="w">once.</span></span> <span className="ph p2"><em><span className="w">Remember</span> <span className="w">everything.</span></em></span></h1>
+        <h1><span className="ph p1"><span className="w">Apply</span> <span className="w">once.</span></span> <span className="ph p2"><em><span className="w">Recall</span> <span className="w">everything.</span></em></span></h1>
         <p className="lead">{brand} fills in Greenhouse, Lever and Workday from your verified profile, remembers the answers you are proud of, and drafts the follow-up before a recruiter goes quiet. One workspace instead of five tabs.</p>
         <div className="ctas">
           <button className="btn pri" type="button" onClick={onSignUp}>
