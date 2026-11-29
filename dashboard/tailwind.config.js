@@ -8,6 +8,17 @@ module.exports = {
   theme: {
     extend: {
       colors: {
+        background: "#F3F5FA",
+        foreground: "#0F172A",
+        card: {
+          DEFAULT: "#FFFFFF",
+          foreground: "#0F172A",
+        },
+        muted: {
+          DEFAULT: "#F3F6FC",
+          foreground: "#64748B",
+        },
+        border: "#E6EBF4",
         brand: {
           blue: "#2142E7",
           deep: "#182FA5",

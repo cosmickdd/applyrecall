@@ -147,6 +147,27 @@ const STYLE = `
 .fy-hatch{background:repeating-linear-gradient(-45deg,var(--fy-hatch) 0 2.4px,transparent 2.4px 8px);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--fy-hatch) 35%,transparent)}
 .fy-sw-hatch{background:repeating-linear-gradient(-45deg,var(--fy-hatch) 0 2px,transparent 2px 5px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--fy-hatch) 40%,transparent)}
 .fy-stem::after{content:"";position:absolute;left:50%;top:100%;width:1px;height:10px;transform:translateX(-50%);background:var(--fy-hatch)}
+.fy-liquid-glass{
+  background:linear-gradient(155deg,rgba(255,255,255,0.92) 0%,rgba(244,248,255,0.85) 100%);
+  -webkit-backdrop-filter:blur(32px) saturate(190%);
+  backdrop-filter:blur(32px) saturate(190%);
+  border:1px solid rgba(255,255,255,0.9);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255,255,255,1),
+    inset 0 -1px 0 rgba(33,66,231,0.08),
+    0 28px 64px -16px rgba(15,23,42,0.28),
+    0 4px 16px -4px rgba(33,66,231,0.1);
+}
+.fy-liquid-input{
+  background:rgba(255,255,255,0.88);
+  border:1.5px solid rgba(203,213,225,0.85);
+  box-shadow:inset 0 1px 2px rgba(15,23,42,0.04);
+}
+.fy-liquid-input:focus-visible{
+  background:#ffffff;
+  border-color:#2142E7;
+  box-shadow:0 0 0 3px rgba(33,66,231,0.14);
+}
 .fy-bento{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));
   grid-template-areas:"s1 s2" "s3 s4" "an an" "re re" "pg pg" "pr pr" "qa qa"}
 @media (min-width:768px){
@@ -509,43 +530,53 @@ function AddAppDialog({
   };
 
   const inputCls =
-    "h-11 w-full rounded-xl border-[1.5px] border-border bg-muted px-3.5 text-[14.5px] text-foreground outline-none transition-[border-color,box-shadow] focus-visible:border-[var(--fy-600)]";
+    "fy-liquid-input h-11 w-full rounded-2xl px-4 text-[14.5px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] outline-none transition-all";
 
   return (
     <motion.div className="fixed inset-0 z-[60] grid place-items-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-[rgb(15_23_42/0.4)] backdrop-blur-[3px]" onClick={onClose} />
+      <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-slate-900/35 backdrop-blur-md" onClick={onClose} />
       <motion.form
         ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-t`}
         onSubmit={send}
-        initial={{ opacity: 0, y: 12, scale: 0.98 }}
+        initial={{ opacity: 0, y: 16, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }}
-        transition={{ duration: 0.3, ease: E_OUT }}
-        className="relative grid w-full max-w-[420px] gap-4 rounded-[24px] bg-card p-6 text-foreground shadow-[0_30px_80px_-20px_rgb(15_23_42/0.4)]"
+        exit={{ opacity: 0, y: 10, scale: 0.97, transition: { duration: 0.16 } }}
+        transition={{ type: "spring", stiffness: 360, damping: 28 }}
+        className="fy-liquid-glass relative grid w-full max-w-[430px] gap-4 rounded-[28px] p-6 text-[#0F172A]"
       >
         <div className="flex items-center justify-between">
-          <h2 id={`${id}-t`} className="text-[20px] font-bold tracking-[-0.02em]">
-            Add a job application
-          </h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="fy-focus grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+          <div>
+            <h2 id={`${id}-t`} className="text-[20px] font-bold tracking-[-0.025em] text-[#0F172A]">
+              Add a job application
+            </h2>
+            <p className="mt-0.5 text-[12.5px] text-[#64748B]">
+              Save it to your tracker and schedule follow-ups.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="fy-focus grid h-8 w-8 flex-none place-items-center rounded-full bg-white/80 text-[#475569] shadow-sm transition-colors hover:bg-white hover:text-[#0F172A]"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">
+        <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
           Company
           <input required placeholder="e.g. Stripe" value={company} onChange={(e) => setCompany(e.target.value)} className={inputCls} />
         </label>
 
-        <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">
+        <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
           Job title
           <input placeholder="e.g. Software Engineer" value={position} onChange={(e) => setPosition(e.target.value)} className={inputCls} />
         </label>
 
-        <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">
+        <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
           Current stage
           <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls}>
             <option value="Saved">Saved for later</option>
@@ -555,11 +586,15 @@ function AddAppDialog({
           </select>
         </label>
 
-        <div className="mt-1 flex justify-end gap-2.5">
-          <button type="button" onClick={onClose} className="fy-ghost fy-focus h-11 rounded-full px-5 text-[14px] font-semibold">
+        <div className="mt-2 flex justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="fy-focus h-11 rounded-full bg-white/85 px-5 text-[14px] font-semibold text-[#334155] shadow-sm ring-1 ring-slate-200/80 transition-colors hover:bg-white"
+          >
             Cancel
           </button>
-          <button type="submit" className="fy-primary fy-focus h-11 rounded-full px-5 text-[14px] font-semibold">
+          <button type="submit" className="fy-primary fy-focus h-11 rounded-full px-6 text-[14px] font-semibold shadow-md">
             Save job
           </button>
         </div>
