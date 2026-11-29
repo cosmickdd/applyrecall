@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock, patch
 from httpx import ASGITransport, AsyncClient
 
 from app.config import settings
-from app.database import init_db
+from app.database import get_db_context, init_db
 from app.main import app
-from app.services import ai, telegram_service
+from app.services import ai, application_capture, telegram_service
 
 DEV_USER_ID = "00000000-0000-0000-0000-000000000001"
 HEADERS = {"Authorization": f"Bearer {DEV_USER_ID}"}
@@ -240,3 +240,254 @@ def test_health_and_config_webhook_defaults(monkeypatch):
             assert auth.json()["bot_url"] == "https://t.me/APPLYRECALLBOT"
 
     asyncio.run(_run())
+
+
+def test_telegram_apply_saved_upgrade_and_undo_buttons(monkeypatch):
+    monkeypatch.setattr(settings, "TELEGRAM_WEBHOOK_SECRET", "test-tg-secret-capture")
+
+    async def _run():
+        await init_db()
+        transport = ASGITransport(app=app)
+        chat_id = f"tg_cap_{uuid.uuid4().hex[:6]}"
+        company = f"ZeptoCapture {uuid.uuid4().hex[:4]}"
+
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            code = (
+                await client.post("/api/auth/pair/generate", json={"device_type": "telegram"}, headers=HEADERS)
+            ).json()["code"]
+
+            with patch(
+                "app.routers.telegram_router.send_telegram_message",
+                new=AsyncMock(return_value=telegram_service.TelegramSendResult(True, "Sent", message_id=1)),
+            ) as mock_send:
+                # Pair via /start CODE
+                await client.post(
+                    "/api/telegram/webhook",
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "test-tg-secret-capture"},
+                    json={"update_id": 91000001 + uuid.uuid4().int % 10000, "message": {"chat": {"id": int(uuid.uuid4().int % 900000 + 100000)}, "text": f"/start {code}"}},
+                )
+                paired_chat_id = mock_send.await_args.args[0]
+
+                # 1. /saved creates Saved role with Mark Applied button (callback_data <= 64 bytes)
+                saved_res = await client.post(
+                    "/api/telegram/webhook",
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "test-tg-secret-capture"},
+                    json={
+                        "update_id": 92000001 + uuid.uuid4().int % 10000,
+                        "message": {
+                            "chat": {"id": int(paired_chat_id)},
+                            "text": f"/saved {company} | Product Intern | https://www.linkedin.com/jobs/view/999",
+                        },
+                    },
+                )
+                assert saved_res.status_code == 200
+                reply_text = mock_send.await_args.args[1]
+                markup = mock_send.await_args.kwargs["reply_markup"]
+                assert "Saved for later" in reply_text
+                btn_callbacks = [b["callback_data"] for b in markup["inline_keyboard"][0]]
+                assert all(len(c.encode("utf-8")) <= 64 for c in btn_callbacks)
+                apply_cb = next(c for c in btn_callbacks if c.startswith("apply:"))
+                app_id = apply_cb.split(":", 1)[1]
+
+                # 2. /apply with hr email upgrades Saved -> Applied, saves contact & queues 3 follow-up steps
+                applied_res = await client.post(
+                    "/api/telegram/webhook",
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "test-tg-secret-capture"},
+                    json={
+                        "update_id": 93000001 + uuid.uuid4().int % 10000,
+                        "message": {
+                            "chat": {"id": int(paired_chat_id)},
+                            "text": f"/apply {company} | Product Intern | talent@zepto.test",
+                        },
+                    },
+                )
+                assert applied_res.status_code == 200
+                assert "Marked Applied" in mock_send.await_args.args[1]
+                assert "3 steps queued" in mock_send.await_args.args[1]
+
+            detail = (await client.get(f"/api/applications/{app_id}", headers=HEADERS)).json()
+            assert detail["application"]["status"] == "Applied"
+            assert detail["application"]["hr_email"] == "talent@zepto.test"
+            assert detail["application"]["source"] == "LinkedIn"
+
+            # 3. Verify Undo button removes it cleanly
+            async with get_db_context() as conn:
+                undo_reply = await telegram_service.handle_telegram_callback(conn, paired_chat_id, f"undo:{app_id}")
+                assert "Removed" in undo_reply
+
+            missing = await client.get(f"/api/applications/{app_id}", headers=HEADERS)
+            assert missing.status_code == 404
+
+    asyncio.run(_run())
+
+
+def test_telegram_casual_gemini_and_share_link_logging(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-gemini-key")
+
+    async def fake_copilot(*, message: str, context: dict):
+        if "zepto" in message.lower():
+            return {
+                "intent": "log_application",
+                "company": "ZeptoCasual",
+                "position": "Product Intern",
+                "new_status": "Applied",
+                "source": "LinkedIn",
+                "job_url": "",
+                "hr_email": "",
+                "notes": "Applied on mobile",
+                "reply": "Logged ZeptoCasual!",
+                "model": "gemini-2.5-flash",
+            }
+        return {"intent": "chat_reply", "reply": "Ok!", "model": "gemini-2.5-flash"}
+
+    async def fake_preview(url: str):
+        return {"title": "Backend Intern - RazorpayShare | LinkedIn", "site_name": "LinkedIn", "source": "LinkedIn"}
+
+    async def fake_share_extract(**kwargs):
+        return {
+            "company": f"RazorpayShare {kwargs.get('raw_text', '')[-4:]}",
+            "position": "Backend Intern",
+            "status": "Saved",
+            "source": "LinkedIn",
+            "hr_email": "",
+            "notes": "",
+        }
+
+    monkeypatch.setattr(ai, "telegram_copilot", fake_copilot)
+    monkeypatch.setattr(application_capture, "fetch_public_job_preview", fake_preview)
+    monkeypatch.setattr(ai, "extract_application_from_share", fake_share_extract)
+
+    async def _run():
+        await init_db()
+        transport = ASGITransport(app=app)
+        chat_id = f"tg_nl_{uuid.uuid4().hex[:6]}"
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            code = (
+                await client.post("/api/auth/pair/generate", json={"device_type": "telegram"}, headers=HEADERS)
+            ).json()["code"]
+            async with get_db_context() as conn:
+                await telegram_service.handle_telegram_text_rich(conn, chat_id, f"/link {code}")
+
+                # 1. Natural language logging
+                reply1, markup1 = await telegram_service.handle_telegram_text_rich(
+                    conn, chat_id, "Just applied to Zepto as Product Intern on LinkedIn"
+                )
+                assert "ZeptoCasual" in reply1
+                assert "Follow-up #1" in reply1
+                assert markup1 and markup1["inline_keyboard"][0][0]["callback_data"].startswith("draft:")
+
+                # 2. Shared mobile job URL -> saves + shows Mark Applied inline button -> tap button upgrades!
+                tag = uuid.uuid4().hex[:4]
+                reply2, markup2 = await telegram_service.handle_telegram_text_rich(
+                    conn, chat_id, f"Check out this job https://www.linkedin.com/jobs/view/12345 #{tag}"
+                )
+                assert "Saved for later" in reply2
+                apply_cb = next(
+                    b["callback_data"]
+                    for b in markup2["inline_keyboard"][0]
+                    if b["callback_data"].startswith("apply:")
+                )
+                reply3, _ = await telegram_service.handle_telegram_callback_rich(conn, chat_id, apply_cb)
+                assert "Marked Applied" in reply3
+
+    asyncio.run(_run())
+
+
+def test_telegram_photo_and_voice_note_webhook_capture(monkeypatch):
+    monkeypatch.setattr(settings, "TELEGRAM_WEBHOOK_SECRET", "test-tg-media-sec")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-gemini-key")
+
+    async def fake_download(file_id: str):
+        return b"fake-media-bytes"
+
+    async def fake_media_analyze(*, media_bytes: bytes, mime_type: str, caption=None, context=None):
+        if mime_type.startswith("audio/"):
+            return {
+                "intent": "log_application",
+                "company": "SwiggyVoiceCo",
+                "position": "Backend Intern",
+                "new_status": "Applied",
+                "source": "Telegram Voice",
+                "job_url": "",
+                "hr_email": "",
+                "notes": "Voice note capture",
+                "reply": "Tracked SwiggyVoiceCo.",
+                "model": "gemini-2.5-flash",
+            }
+        return {
+            "intent": "log_application",
+            "company": "MeeshoShotCo",
+            "position": "SDE Intern",
+            "new_status": "Applied",
+            "source": "Screenshot",
+            "job_url": "",
+            "hr_email": "",
+            "notes": "",
+            "reply": "Tracked MeeshoShotCo.",
+            "model": "gemini-2.5-flash",
+        }
+
+    monkeypatch.setattr(telegram_service, "download_telegram_file", fake_download)
+    monkeypatch.setattr("app.routers.telegram_router.download_telegram_file", fake_download)
+    monkeypatch.setattr(ai, "analyze_telegram_media", fake_media_analyze)
+
+    async def _run():
+        await init_db()
+        transport = ASGITransport(app=app)
+        chat_num = int(uuid.uuid4().int % 800000 + 100000)
+
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            code = (
+                await client.post("/api/auth/pair/generate", json={"device_type": "telegram"}, headers=HEADERS)
+            ).json()["code"]
+
+            with patch(
+                "app.routers.telegram_router.send_telegram_message",
+                new=AsyncMock(return_value=telegram_service.TelegramSendResult(True, "Sent", message_id=9)),
+            ) as mock_send:
+                await client.post(
+                    "/api/telegram/webhook",
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "test-tg-media-sec"},
+                    json={"update_id": 94000001 + uuid.uuid4().int % 10000, "message": {"chat": {"id": chat_num}, "text": f"/link {code}"}},
+                )
+
+                # Photo screenshot webhook
+                r_photo = await client.post(
+                    "/api/telegram/webhook",
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "test-tg-media-sec"},
+                    json={
+                        "update_id": 95000001 + uuid.uuid4().int % 10000,
+                        "message": {
+                            "chat": {"id": chat_num},
+                            "photo": [{"file_id": "small_1"}, {"file_id": "large_1"}],
+                            "caption": "just submitted!",
+                        },
+                    },
+                )
+                assert r_photo.status_code == 200
+                assert "MeeshoShotCo" in mock_send.await_args.args[1]
+
+                # Voice memo webhook
+                r_voice = await client.post(
+                    "/api/telegram/webhook",
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "test-tg-media-sec"},
+                    json={
+                        "update_id": 96000001 + uuid.uuid4().int % 10000,
+                        "message": {
+                            "chat": {"id": chat_num},
+                            "voice": {"file_id": "voice_1", "mime_type": "audio/ogg"},
+                        },
+                    },
+                )
+                assert r_voice.status_code == 200
+                assert "SwiggyVoiceCo" in mock_send.await_args.args[1]
+
+    asyncio.run(_run())
+
+
+def test_ssrf_blocks_private_urls_in_share_preview():
+    assert application_capture._is_safe_public_url("https://www.linkedin.com/jobs/view/123") is True
+    assert application_capture._is_safe_public_url("http://127.0.0.1:8000/secret") is False
+    assert application_capture._is_safe_public_url("http://localhost/admin") is False
+    assert application_capture._is_safe_public_url("http://169.254.169.254/latest/meta-data/") is False
+    assert application_capture._is_safe_public_url("file:///etc/passwd") is False

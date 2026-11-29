@@ -7,9 +7,12 @@ from app.database import get_db, get_db_context, now_iso, db_transaction
 from app.routers.auth import get_current_user_id
 from app.services.telegram_service import (
     answer_callback_query,
+    download_telegram_file,
     ensure_telegram_webhook,
-    handle_telegram_callback,
+    handle_telegram_callback_rich,
+    handle_telegram_media_rich,
     handle_telegram_text,
+    handle_telegram_text_rich,
     record_webhook_event,
     send_telegram_message,
     status_snapshot,
@@ -68,6 +71,24 @@ async def _mark_update(conn, update_id: Optional[int], status: str) -> None:
         logger.warning("Idempotency mark skipped for update=%s: %s", update_id, exc)
 
 
+def _extract_media_spec(message: Dict[str, Any]) -> Optional[tuple[str, str]]:
+    """Extracts (file_id, mime_type) for Telegram screenshots or voice notes."""
+    photos = message.get("photo")
+    if isinstance(photos, list) and photos:
+        best = photos[-1]
+        if best.get("file_id"):
+            return str(best["file_id"]), "image/jpeg"
+    voice = message.get("voice") or message.get("audio")
+    if isinstance(voice, dict) and voice.get("file_id"):
+        return str(voice["file_id"]), str(voice.get("mime_type") or "audio/ogg")
+    doc = message.get("document")
+    if isinstance(doc, dict) and doc.get("file_id"):
+        mime = str(doc.get("mime_type") or "")
+        if mime.startswith("image/") or mime.startswith("audio/"):
+            return str(doc["file_id"]), mime
+    return None
+
+
 @router.post("/webhook")
 async def telegram_webhook(
     request: Request,
@@ -100,17 +121,17 @@ async def telegram_webhook(
         if claim_state == "in_progress":
             return {"status": "in_progress", "update_id": update_id}
 
-        # Inline keyboard buttons on follow-up reminders (draft / sent / snooze)
+        # Inline keyboard buttons on follow-up reminders & captured application cards
         callback = data.get("callback_query")
         if callback:
             callback_id = str(callback.get("id") or "")
             callback_chat = str((callback.get("message") or {}).get("chat", {}).get("id") or "")
             callback_data = str(callback.get("data") or "")
             try:
-                reply = await handle_telegram_callback(conn, callback_chat, callback_data)
+                reply, markup = await handle_telegram_callback_rich(conn, callback_chat, callback_data)
                 await answer_callback_query(callback_id)
                 if callback_chat:
-                    send_res = await send_telegram_message(callback_chat, reply)
+                    send_res = await send_telegram_message(callback_chat, reply, reply_markup=markup)
                     if not send_res.success:
                         logger.warning("Telegram callback send failed chat=%s detail=%s", callback_chat, send_res.detail)
                         record_webhook_event("send_failed", send_res.detail)
@@ -131,11 +152,37 @@ async def telegram_webhook(
         chat = message.get("chat", {})
         chat_id = str(chat["id"]) if chat.get("id") is not None else ""
         text = (message.get("text") or message.get("caption") or "").strip()
+        media_spec = _extract_media_spec(message)
 
-        if chat_id and text:
+        if chat_id and media_spec:
+            file_id, mime_type = media_spec
             try:
-                reply = await handle_telegram_text(conn, chat_id, text)
-                send_res = await send_telegram_message(chat_id, reply)
+                media_bytes = await download_telegram_file(file_id)
+                if media_bytes:
+                    reply, markup = await handle_telegram_media_rich(
+                        conn, chat_id, media_bytes=media_bytes, mime_type=mime_type, caption=text or None
+                    )
+                else:
+                    reply, markup = (
+                        "I couldn't download that file (limit 5 MB). You can log it in one line with <code>/apply Company | Role</code>.",
+                        None,
+                    )
+                send_res = await send_telegram_message(chat_id, reply, reply_markup=markup)
+                if not send_res.success:
+                    logger.warning("Telegram media reply failed chat=%s detail=%s", chat_id, send_res.detail)
+                    record_webhook_event("send_failed", send_res.detail)
+                else:
+                    record_webhook_event("ok", f"media:{mime_type}")
+                await _mark_update(conn, update_id, "processed")
+            except Exception as e:
+                logger.error(f"Error processing Telegram media update {update_id}: {e}", exc_info=True)
+                record_webhook_event("500", f"{type(e).__name__}: {e}")
+                await _mark_update(conn, update_id, "failed")
+                raise HTTPException(status_code=500, detail="Failed to process Telegram media update.")
+        elif chat_id and text:
+            try:
+                reply, markup = await handle_telegram_text_rich(conn, chat_id, text)
+                send_res = await send_telegram_message(chat_id, reply, reply_markup=markup)
                 if not send_res.success:
                     logger.warning("Telegram reply failed chat=%s detail=%s", chat_id, send_res.detail)
                     record_webhook_event("send_failed", send_res.detail)

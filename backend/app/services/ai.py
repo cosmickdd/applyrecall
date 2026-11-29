@@ -11,6 +11,7 @@ Configuration (backend/.env):
     GEMINI_MODEL=gemini-2.5-flash   # optional
 """
 
+import base64
 import json
 import logging
 import re
@@ -348,13 +349,16 @@ async def _call_gemini_raw(
     response_schema: Dict[str, Any],
     temperature: float,
     max_output_tokens: int,
+    media_parts: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     url = GEMINI_ENDPOINT.format(model=model)
     # Gemini 2.5 reasoning tokens share maxOutputTokens; reserve headroom so JSON never truncates.
     effective_max_tokens = max(max_output_tokens, 2048) if "2.5" in model else max_output_tokens
+    user_parts: List[Dict[str, Any]] = list(media_parts or [])
+    user_parts.append({"text": prompt})
     payload = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": user_parts}],
         "generationConfig": {
             "temperature": temperature,
             "maxOutputTokens": effective_max_tokens,
@@ -406,6 +410,7 @@ async def generate_json(
     response_schema: Dict[str, Any],
     temperature: float = 0.4,
     max_output_tokens: int = 1200,
+    media_parts: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Tuple[Dict[str, Any], str]]:
     """Shared Gemini JSON caller with automatic model fallback and error safety."""
     if not is_configured():
@@ -420,6 +425,7 @@ async def generate_json(
                 response_schema=response_schema,
                 temperature=temperature,
                 max_output_tokens=max_output_tokens,
+                media_parts=media_parts,
             )
         except (httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
             logger.warning("[GEMINI_ERROR] model=%s error=%s", model, exc)
@@ -811,14 +817,18 @@ TELEGRAM_COPILOT_SYSTEM_INSTRUCTION = (
     "applications, followups, contacts, saved_answers). NEVER invent companies, interviews, "
     "contacts, metrics, or dates. Write concise, mobile-friendly plain text (under 160 words, "
     "bullet points with '•', NO markdown like **bold**, __italic__, or # headings). "
-    "If the student reports a status change for a tracked company (e.g., got an OA/assessment, "
-    "shortlisted for interview, received an offer, got rejected, or withdrew), set intent='update_status', "
+    "1) If the student says they just applied to a job or wants to save a job (even casually, "
+    "e.g. 'applied to Zepto product intern on LinkedIn', 'save Razorpay backend role https://...'), "
+    "set intent='log_application', extract company, position (use '' if unknown), "
+    "new_status='Applied' (or 'Saved' if saving for later), plus source/job_url/hr_email/notes if given. "
+    "2) If they report a progress change on an already-tracked company (e.g., OA/assessment, "
+    "shortlisted for interview, offer, rejected, withdrew), set intent='update_status', "
     "company to the exact tracked company name, and new_status to one of "
     "Saved/Applied/Assessment/Interview/Offer/Rejected/Withdrawn. "
-    "If they ask to draft a follow-up email or referral/cold DM for a tracked company, set "
-    "intent='draft_followup' or 'draft_referral' and company to that company name. "
-    "If they ask for interview prep or help answering an application essay question, answer "
-    "directly in 'reply' using their real projects, experiences, and saved answers."
+    "3) If they ask to draft a follow-up email or referral/cold DM for a company, set "
+    "intent='draft_followup' or 'draft_referral' and company. "
+    "4) If they ask for interview prep for a company, set intent='prep_tips' and company. "
+    "5) Otherwise respond directly in 'reply' grounded in their real background."
 )
 
 TELEGRAM_COPILOT_SCHEMA: Dict[str, Any] = {
@@ -826,13 +836,25 @@ TELEGRAM_COPILOT_SCHEMA: Dict[str, Any] = {
     "properties": {
         "intent": {
             "type": "STRING",
-            "enum": ["chat_reply", "update_status", "draft_followup", "draft_referral", "prep_tips"],
+            "enum": [
+                "chat_reply",
+                "log_application",
+                "update_status",
+                "draft_followup",
+                "draft_referral",
+                "prep_tips",
+            ],
         },
         "company": {"type": "STRING"},
+        "position": {"type": "STRING"},
         "new_status": {
             "type": "STRING",
             "enum": ["", "Saved", "Applied", "Assessment", "Interview", "Offer", "Rejected", "Withdrawn"],
         },
+        "source": {"type": "STRING"},
+        "job_url": {"type": "STRING"},
+        "hr_email": {"type": "STRING"},
+        "notes": {"type": "STRING"},
         "reply": {"type": "STRING"},
     },
     "required": ["intent", "reply"],
@@ -849,15 +871,15 @@ async def telegram_copilot(
     if not text or not is_configured():
         return None
     prompt = (
-        f"STUDENT_MESSAGE: {text[:800]}\n"
-        f"USER_CONTEXT (JSON): {json.dumps(context, ensure_ascii=False)[:9000]}"
+        f"STUDENT_MESSAGE: {text[:1500]}\n"
+        f"USER_CONTEXT (JSON): {json.dumps(context, ensure_ascii=False)[:8500]}"
     )
     result = await generate_json(
         system_instruction=TELEGRAM_COPILOT_SYSTEM_INSTRUCTION,
         prompt=prompt,
         response_schema=TELEGRAM_COPILOT_SCHEMA,
-        temperature=0.45,
-        max_output_tokens=900,
+        temperature=0.35,
+        max_output_tokens=1000,
     )
     if not result:
         return None
@@ -868,7 +890,143 @@ async def telegram_copilot(
     return {
         "intent": _clean_ai_str(parsed.get("intent"), 40) or "chat_reply",
         "company": _clean_ai_str(parsed.get("company"), 160),
+        "position": _clean_ai_str(parsed.get("position"), 160),
         "new_status": _clean_ai_str(parsed.get("new_status"), 40),
+        "source": _clean_ai_str(parsed.get("source"), 80),
+        "job_url": _clean_ai_str(parsed.get("job_url"), 900),
+        "hr_email": _clean_ai_str(parsed.get("hr_email"), 200),
+        "notes": _clean_ai_str(parsed.get("notes"), 400),
+        "reply": reply,
+        "model": model,
+    }
+
+
+SHARE_CAPTURE_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "company": {"type": "STRING"},
+        "position": {"type": "STRING"},
+        "status": {"type": "STRING", "enum": ["Saved", "Applied"]},
+        "source": {"type": "STRING"},
+        "hr_email": {"type": "STRING"},
+        "notes": {"type": "STRING"},
+    },
+    "required": ["company", "position", "status"],
+}
+
+
+async def extract_application_from_share(
+    *,
+    raw_text: str,
+    url: Optional[str] = None,
+    page_title: Optional[str] = None,
+    site_name: Optional[str] = None,
+    default_status: str = "Saved",
+) -> Optional[Dict[str, str]]:
+    """Extracts company, role, source, and status from a shared mobile job link or blurb."""
+    if not is_configured():
+        return None
+    prompt = (
+        f"MESSAGE_TEXT: {(raw_text or '')[:1500]}\n"
+        f"SHARED_URL: {url or ''}\n"
+        f"PAGE_TITLE: {page_title or ''}\n"
+        f"SITE_NAME: {site_name or ''}\n"
+        f"DEFAULT_STATUS: {default_status}\n"
+        "Extract company, job position/title, status ('Applied' only if text clearly indicates they already applied, "
+        "otherwise DEFAULT_STATUS), source platform (e.g. LinkedIn, Internshala, Wellfound, Unstop, Naukri, Direct), "
+        "optional hr_email, and short notes. Leave unknown fields empty."
+    )
+    result = await generate_json(
+        system_instruction=(
+            "You extract structured job application metadata from shared URLs, page titles, "
+            "or confirmation snippets. Never invent details that aren't present or obvious in the URL/title."
+        ),
+        prompt=prompt,
+        response_schema=SHARE_CAPTURE_SCHEMA,
+        temperature=0.15,
+        max_output_tokens=600,
+    )
+    if not result:
+        return None
+    parsed = result[0]
+    company = _clean_ai_str(parsed.get("company"), 160)
+    if not company:
+        return None
+    return {
+        "company": company,
+        "position": _clean_ai_str(parsed.get("position"), 160),
+        "status": "Applied" if parsed.get("status") == "Applied" else default_status,
+        "source": _clean_ai_str(parsed.get("source"), 80),
+        "hr_email": _clean_ai_str(parsed.get("hr_email"), 200),
+        "notes": _clean_ai_str(parsed.get("notes"), 400),
+    }
+
+
+TELEGRAM_MEDIA_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "intent": {"type": "STRING", "enum": ["log_application", "update_status", "chat_reply"]},
+        "company": {"type": "STRING"},
+        "position": {"type": "STRING"},
+        "new_status": {
+            "type": "STRING",
+            "enum": ["", "Saved", "Applied", "Assessment", "Interview", "Offer", "Rejected", "Withdrawn"],
+        },
+        "source": {"type": "STRING"},
+        "job_url": {"type": "STRING"},
+        "hr_email": {"type": "STRING"},
+        "notes": {"type": "STRING"},
+        "reply": {"type": "STRING"},
+    },
+    "required": ["intent", "reply"],
+}
+
+
+async def analyze_telegram_media(
+    *,
+    media_bytes: bytes,
+    mime_type: str,
+    caption: Optional[str] = None,
+    context: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Parses Telegram screenshots (e.g. 'Application Submitted') or voice notes via multimodal Gemini."""
+    if not media_bytes or not mime_type or not is_configured():
+        return None
+    b64_data = base64.b64encode(media_bytes).decode("ascii")
+    is_audio = mime_type.startswith("audio/")
+    kind_hint = "voice memo" if is_audio else "job application or campus placement screenshot"
+    prompt = (
+        f"Analyze this {kind_hint}. Caption: {(caption or '').strip()[:400]}\n"
+        f"USER_CONTEXT (JSON): {json.dumps(context or {}, ensure_ascii=False)[:5000]}\n"
+        "If it shows a submitted application or a job to save/track, set intent='log_application' with "
+        "company, position, new_status ('Applied' if already submitted/applied, 'Saved' if just a job notice), "
+        "and source/notes/hr_email/job_url. If it updates progress on an existing tracked company (e.g. interview "
+        "shortlist, assessment, offer, rejection), set intent='update_status' and new_status. "
+        "Otherwise set intent='chat_reply' with a helpful concise answer."
+    )
+    result = await generate_json(
+        system_instruction=TELEGRAM_COPILOT_SYSTEM_INSTRUCTION,
+        prompt=prompt,
+        response_schema=TELEGRAM_MEDIA_SCHEMA,
+        temperature=0.25,
+        max_output_tokens=900,
+        media_parts=[{"inlineData": {"mimeType": mime_type, "data": b64_data}}],
+    )
+    if not result:
+        return None
+    parsed, model = result
+    reply = _clean_ai_str(parsed.get("reply"), 1800)
+    if not reply:
+        return None
+    return {
+        "intent": _clean_ai_str(parsed.get("intent"), 40) or "chat_reply",
+        "company": _clean_ai_str(parsed.get("company"), 160),
+        "position": _clean_ai_str(parsed.get("position"), 160),
+        "new_status": _clean_ai_str(parsed.get("new_status"), 40),
+        "source": _clean_ai_str(parsed.get("source"), 80),
+        "job_url": _clean_ai_str(parsed.get("job_url"), 900),
+        "hr_email": _clean_ai_str(parsed.get("hr_email"), 200),
+        "notes": _clean_ai_str(parsed.get("notes"), 400),
         "reply": reply,
         "model": model,
     }

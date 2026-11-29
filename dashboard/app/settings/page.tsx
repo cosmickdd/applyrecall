@@ -305,10 +305,10 @@ export default function SettingsPage() {
             <div className="p-3 rounded-btn bg-brand-soft/70 border border-edge-default text-[11.5px] text-ink-secondary space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-ink-primary">
                 <Sparkles className="w-3.5 h-3.5 text-brand-blue" />
-                <span>What you can ask @{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</span>
+                <span>Log &amp; track straight from your phone via @{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</span>
               </div>
               <p className="text-ink-muted leading-relaxed">
-                &ldquo;What should I follow up on today?&rdquo; &middot; &ldquo;Prep me for Michelin interview&rdquo; &middot; &ldquo;I got shortlisted at Flipkart&rdquo; &middot; &ldquo;Draft a follow-up for Google&rdquo;
+                Send <code>/apply Company | Role</code>, say &ldquo;Just applied to Zepto as Product Intern on LinkedIn&rdquo;, share a job link, or forward a screenshot/voice note &mdash; plus ask for interview prep or follow-up drafts anytime.
               </p>
             </div>
           </section>
