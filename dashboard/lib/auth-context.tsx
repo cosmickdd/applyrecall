@@ -107,93 +107,119 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+const AUTH_UNAVAILABLE_MSG = 'Sign-in is temporarily unavailable. Please try again shortly.';
+
+function friendlyAuthError(msg?: string): string {
+  if (!msg) return 'Something went wrong. Please try again.';
+  const lower = msg.toLowerCase();
+  if (lower.includes('invalid login credentials')) return 'Incorrect email or password. Please try again.';
+  if (lower.includes('email not confirmed')) return 'Please verify your email address first — check your inbox for the confirmation link.';
+  if (lower.includes('user already registered')) return 'An account with this email already exists. Try signing in instead.';
+  if (lower.includes('password should be at least')) return 'Please use a password with at least 6 characters.';
+  if (lower.includes('rate limit') || lower.includes('too many requests')) return 'Too many attempts. Please wait a minute and try again.';
+  if (lower.includes('failed to fetch') || lower.includes('network')) return 'Could not reach the server. Check your internet connection and try again.';
+  return msg;
+}
+
   const signIn = async (email: string, password: string) => {
     if (!isSupabaseConfigured) {
-      return { error: 'Supabase authentication is not configured. Please set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.' };
+      return { error: AUTH_UNAVAILABLE_MSG };
     }
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) {
-      return { error: error.message };
-    }
-    if (data.session) {
-      setSession(data.session);
-      setUser(data.user);
-      setToken(data.session.access_token);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('applyrecall_token', data.session.access_token);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) {
+        return { error: friendlyAuthError(error.message) };
       }
-      await loadUserProfile();
-      router.push('/overview');
+      if (data.session) {
+        setSession(data.session);
+        setUser(data.user);
+        setToken(data.session.access_token);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('applyrecall_token', data.session.access_token);
+        }
+        await loadUserProfile();
+        router.push('/overview');
+      }
+      return {};
+    } catch (e: any) {
+      return { error: friendlyAuthError(e?.message) };
     }
-    return {};
   };
 
   const signUp = async (email: string, password: string, metadata?: Record<string, any>) => {
     if (!isSupabaseConfigured) {
-      return { error: 'Supabase authentication is not configured.' };
+      return { error: AUTH_UNAVAILABLE_MSG };
     }
     const emailRedirectTo = typeof window !== 'undefined'
       ? `${window.location.origin}/auth/callback`
       : undefined;
 
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: metadata || {},
-        emailRedirectTo,
-      },
-    });
-    if (error) {
-      return { error: error.message };
-    }
-    if (data.session) {
-      setSession(data.session);
-      setUser(data.user);
-      setToken(data.session.access_token);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('applyrecall_token', data.session.access_token);
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: metadata || {},
+          emailRedirectTo,
+        },
+      });
+      if (error) {
+        return { error: friendlyAuthError(error.message) };
       }
-      // Create profile record if metadata provided
-      if (metadata?.full_name) {
-        try {
-          await api.updateProfile({
-            full_name: metadata.full_name,
-            college: metadata.college || '',
-            graduation_year: metadata.graduation_year || '',
-          });
-        } catch (e) {
-          console.warn('Profile initialization error:', e);
+      if (data.session) {
+        setSession(data.session);
+        setUser(data.user);
+        setToken(data.session.access_token);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('applyrecall_token', data.session.access_token);
         }
+        // Create profile record if metadata provided
+        if (metadata?.full_name) {
+          try {
+            await api.updateProfile({
+              full_name: metadata.full_name,
+              college: metadata.college || '',
+              graduation_year: metadata.graduation_year || '',
+            });
+          } catch (e) {
+            console.warn('Profile initialization error:', e);
+          }
+        }
+        await loadUserProfile();
+        router.push('/overview');
       }
-      await loadUserProfile();
-      router.push('/overview');
+      return { user: data.user, session: data.session };
+    } catch (e: any) {
+      return { error: friendlyAuthError(e?.message) };
     }
-    return { user: data.user, session: data.session };
   };
 
   const resendConfirmationEmail = async (email: string) => {
     if (!isSupabaseConfigured) {
-      return { error: 'Supabase authentication is not configured.' };
+      return { error: AUTH_UNAVAILABLE_MSG };
     }
     const emailRedirectTo = typeof window !== 'undefined'
       ? `${window.location.origin}/auth/callback`
       : undefined;
 
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email,
-      options: {
-        emailRedirectTo,
-      },
-    });
-    if (error) {
-      return { error: error.message };
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email,
+        options: {
+          emailRedirectTo,
+        },
+      });
+      if (error) {
+        return { error: friendlyAuthError(error.message) };
+      }
+      return { success: true };
+    } catch (e: any) {
+      return { error: friendlyAuthError(e?.message) };
     }
-    return { success: true };
   };
 
   const signOut = async () => {

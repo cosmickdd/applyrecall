@@ -47,6 +47,28 @@ function getAuthHeader(): Record<string, string> {
   return {};
 }
 
+function friendlyHttpError(status: number, detail?: unknown): string {
+  if (typeof detail === 'string' && detail.trim() && status < 500) {
+    return detail;
+  }
+  switch (status) {
+    case 400:
+      return 'Please check your input and try again.';
+    case 401:
+      return 'Your session expired. Please sign in again.';
+    case 403:
+      return "You don't have permission to perform that action.";
+    case 404:
+      return "We couldn't find what you were looking for.";
+    case 429:
+      return 'Too many requests right now. Please wait a moment and try again.';
+    default:
+      return status >= 500
+        ? 'Something went wrong on our end. Please try again in a moment.'
+        : 'Unable to complete that request. Please try again.';
+  }
+}
+
 async function fetcher<T>(url: string, options: RequestInit = {}): Promise<T> {
   // Let the browser set the multipart boundary for FormData uploads.
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -56,10 +78,15 @@ async function fetcher<T>(url: string, options: RequestInit = {}): Promise<T> {
     ...(options.headers as Record<string, string> || {})
   };
 
-  const response = await fetch(`${API_BASE}${url}`, {
-    ...options,
-    headers
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${url}`, {
+      ...options,
+      headers
+    });
+  } catch {
+    throw new Error('Could not connect to ApplyRecall. Check your internet connection and try again.');
+  }
 
   if (!response.ok) {
     if (response.status === 401 && typeof window !== 'undefined') {
@@ -69,7 +96,7 @@ async function fetcher<T>(url: string, options: RequestInit = {}): Promise<T> {
       }
     }
     const errorBody = await response.json().catch(() => ({}));
-    throw new Error(errorBody.detail || `HTTP Error ${response.status}`);
+    throw new Error(friendlyHttpError(response.status, errorBody.detail));
   }
 
   return response.json();
