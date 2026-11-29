@@ -300,13 +300,9 @@ export const api = {
     method: 'DELETE'
   }),
 
-  // Telegram status & simulation
+  // Telegram status
   getTelegramStatus: (refresh = false) =>
     fetcher<any>(`/telegram/status${refresh ? '?refresh=true' : ''}`),
   registerTelegramWebhook: () =>
-    fetcher<any>('/telegram/register-webhook', { method: 'POST' }),
-  simulateTelegram: (text: string, chatId = 'sim_test_user') => fetcher<any>('/telegram/simulate', {
-    method: 'POST',
-    body: JSON.stringify({ text, chat_id: chatId })
-  })
+    fetcher<any>('/telegram/register-webhook', { method: 'POST' })
 };

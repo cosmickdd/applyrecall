@@ -12,7 +12,6 @@ import {
   Check, 
   Download, 
   Trash2, 
-  MessageSquare,
   RefreshCw,
   ExternalLink,
   Sparkles
@@ -34,14 +33,6 @@ export default function SettingsPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [exportError, setExportError] = useState<string | null>(null);
-
-  // Telegram simulator state
-  const [simChatId, setSimChatId] = useState('simulated_student_1');
-  const [simInput, setSimInput] = useState('/summary');
-  const [simHistory, setSimHistory] = useState<Array<{ sender: 'user' | 'bot'; text: string }>>([
-    { sender: 'bot', text: '👋 <b>Welcome to ApplyRecall Telegram Assistant!</b>\nSend <code>/help</code> or ask <i>"What\'s happening with my applications?"</i>' }
-  ]);
-  const [simLoading, setSimLoading] = useState(false);
 
   const refreshTelegramState = async () => {
     try {
@@ -92,32 +83,6 @@ export default function SettingsPage() {
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
-  };
-
-  const handleSimulateSend = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!simInput.trim() || simLoading) return;
-
-    const query = simInput.trim();
-    setSimInput('');
-    setSimHistory(prev => [...prev, { sender: 'user', text: query }]);
-    setSimLoading(true);
-
-    try {
-      const res = await api.simulateTelegram(query, simChatId);
-      setSimHistory(prev => [...prev, { sender: 'bot', text: res.reply }]);
-    } catch {
-      const handle = tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME;
-      setSimHistory(prev => [
-        ...prev,
-        {
-          sender: 'bot',
-          text: `Use live Telegram to chat with <a href="https://t.me/${handle}" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-sky-600">@${handle}</a> directly — the in-browser simulator only runs in local development.`
-        }
-      ]);
-    } finally {
-      setSimLoading(false);
-    }
   };
 
   const handleExport = async () => {
@@ -348,96 +313,6 @@ export default function SettingsPage() {
             </div>
           </section>
         </div>
-
-        {/* Telegram Interactive Simulator */}
-        <section className="bg-brand-surface p-6 rounded-card border border-edge-default shadow-subtle space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-edge-default">
-            <div className="flex items-center gap-2.5">
-              <MessageSquare className="w-5 h-5 text-brand-blue" />
-              <div>
-                <h2 className="text-sm font-bold text-ink-primary uppercase tracking-wide">Telegram Assistant Interactive Simulator</h2>
-                <span className="text-xs text-ink-muted">Test real Telegram commands and conversational AI workflows</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <a
-                href={`https://t.me/${tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[11px] bg-sky-50 text-sky-700 font-semibold px-2.5 py-1 rounded-full border border-sky-200 hover:bg-sky-100 inline-flex items-center gap-1"
-              >
-                <Send className="w-3 h-3" />
-                <span>@{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-              <span className="text-[11px] bg-blue-50 text-brand-blue font-semibold px-2 py-0.5 rounded-full border border-blue-200">
-                Dev Simulator
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-brand-soft border border-edge-default rounded-card p-4 h-64 overflow-y-auto space-y-3 font-sans">
-            {simHistory.map((msg, idx) => (
-              <div
-                key={idx}
-                className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
-              >
-                <div
-                  className={`max-w-[85%] p-3 rounded-card text-xs leading-relaxed ${
-                    msg.sender === 'user'
-                      ? 'bg-brand-blue text-white rounded-tr-none'
-                      : 'bg-white text-ink-primary border border-edge-default rounded-tl-none shadow-subtle'
-                  }`}
-                  dangerouslySetInnerHTML={{ __html: msg.text.replace(/\n/g, '<br/>') }}
-                />
-              </div>
-            ))}
-            {simLoading && (
-              <div className="text-xs text-ink-muted animate-pulse">ApplyRecall Assistant is typing...</div>
-            )}
-          </div>
-
-          {/* Quick Command Suggestions */}
-          <div className="flex flex-wrap gap-2 text-xs">
-            <span className="text-ink-muted py-1">Quick prompts:</span>
-            {[
-              '/summary',
-              'Any update from Acme?',
-              'Update Acme to Interview',
-              '/followups',
-              'Draft a follow-up for Acme',
-              '/contacts',
-              '/applications',
-              'Show my interviews'
-            ].map((cmd) => (
-              <button
-                key={cmd}
-                onClick={() => { setSimInput(cmd); }}
-                className="px-2.5 py-1 bg-white border border-edge-default rounded-btn hover:border-edge-strong text-ink-secondary text-[11px] font-medium"
-              >
-                {cmd}
-              </button>
-            ))}
-          </div>
-
-          {/* Input Box */}
-          <form onSubmit={handleSimulateSend} className="flex gap-2">
-            <input
-              type="text"
-              value={simInput}
-              onChange={(e) => setSimInput(e.target.value)}
-              placeholder="Ask a question or enter a Telegram command (e.g. /summary, Update Acme to Interview)..."
-              className="flex-1 px-3 py-2 text-xs border border-edge-default rounded-btn focus:outline-none focus:border-brand-blue bg-white"
-            />
-            <button
-              type="submit"
-              disabled={simLoading || !simInput.trim()}
-              className="px-4 py-2 bg-brand-blue text-white text-xs font-semibold rounded-btn hover:bg-brand-deep disabled:opacity-50 shadow-subtle"
-            >
-              Send Message
-            </button>
-          </form>
-        </section>
 
         {/* Data Privacy & Export */}
         <section className="bg-brand-surface p-6 rounded-card border border-edge-default shadow-subtle space-y-4">
