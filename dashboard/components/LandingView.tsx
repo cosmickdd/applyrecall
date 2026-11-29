@@ -42,7 +42,7 @@ const FEATURES = [
     icon: <Send className="w-4 h-4" strokeWidth={2.2} />,
     tag: 'Mobile Bot',
     title: 'Telegram Follow-Up Assistant',
-    description: 'Sends morning application summaries, interview reminders, and instant status updates'
+    description: 'Chat with @APPLYRECALLBOT on Telegram for daily summaries, Gemini interview prep, and instant updates'
   },
   {
     icon: <Clock className="w-4 h-4" strokeWidth={2.2} />,
@@ -446,6 +446,14 @@ export default function LandingView({
               <a href="#security" className="hover:text-[#111827] transition-colors">Security</a>
               <a href="#faq" className="hover:text-[#111827] transition-colors">FAQ</a>
               <Link href="/extension" className="hover:text-[#111827] transition-colors">Extension</Link>
+              <a
+                href="https://t.me/APPLYRECALLBOT"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[#2142E7] font-medium transition-colors"
+              >
+                Telegram Bot
+              </a>
               <a href="#signin" onClick={openSignIn} className="hover:text-[#111827] transition-colors">Sign in</a>
             </div>
 

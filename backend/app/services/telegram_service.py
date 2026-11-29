@@ -1,14 +1,113 @@
 import hashlib
 import html
+import logging
 import re
 import httpx
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 from app.config import settings
 from app.database import now_iso, new_uuid, db_transaction
-from app.services import outreach as outreach_service
+from app.services import ai, outreach as outreach_service
+
+logger = logging.getLogger("applyrecall.telegram")
 
 TELEGRAM_API_BASE = "https://api.telegram.org/bot"
+VALID_STATUSES = {"Saved", "Applied", "Assessment", "Interview", "Offer", "Rejected", "Withdrawn"}
+
+_TG_RUNTIME: Dict[str, Any] = {
+    "webhook_url": None,
+    "webhook_ok": False,
+    "pending_update_count": 0,
+    "last_error": None,
+    "checked_at": None,
+    "bot_username": None,
+}
+
+
+def status_snapshot() -> Dict[str, Any]:
+    """Non-secret snapshot of Telegram bot & webhook readiness."""
+    bot_username = _TG_RUNTIME["bot_username"] or settings.TELEGRAM_BOT_USERNAME
+    return {
+        "token_configured": bool(settings.TELEGRAM_BOT_TOKEN),
+        "webhook_secret_configured": bool(settings.effective_telegram_webhook_secret),
+        "bot_username": bot_username,
+        "bot_url": f"https://t.me/{bot_username}",
+        "target_webhook_url": settings.effective_telegram_webhook_url or None,
+        "webhook_url": _TG_RUNTIME["webhook_url"],
+        "webhook_ok": _TG_RUNTIME["webhook_ok"],
+        "pending_update_count": _TG_RUNTIME["pending_update_count"],
+        "last_error": _TG_RUNTIME["last_error"],
+        "checked_at": _TG_RUNTIME["checked_at"],
+    }
+
+
+async def ensure_telegram_webhook(force: bool = False) -> Dict[str, Any]:
+    """
+    Verifies bot identity and registers the HTTPS webhook with secret_token on startup.
+    Never raises so backend startup stays resilient even if Telegram API is temporarily unreachable.
+    """
+    now = now_iso()
+    _TG_RUNTIME["checked_at"] = now
+    token = settings.TELEGRAM_BOT_TOKEN
+    if not token:
+        _TG_RUNTIME.update({"webhook_ok": False, "last_error": "TELEGRAM_BOT_TOKEN not set"})
+        return status_snapshot()
+
+    target_url = settings.effective_telegram_webhook_url
+    secret = settings.effective_telegram_webhook_secret
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            me_resp = await client.get(f"{TELEGRAM_API_BASE}{token}/getMe")
+            me_data = me_resp.json() if me_resp.headers.get("content-type", "").startswith("application/json") else {}
+            if me_resp.status_code == 200 and me_data.get("ok"):
+                uname = (me_data.get("result") or {}).get("username")
+                if uname:
+                    _TG_RUNTIME["bot_username"] = str(uname)
+            else:
+                desc = me_data.get("description") or f"HTTP {me_resp.status_code}"
+                _TG_RUNTIME.update({"webhook_ok": False, "last_error": f"getMe: {desc}"})
+                return status_snapshot()
+
+            info_resp = await client.get(f"{TELEGRAM_API_BASE}{token}/getWebhookInfo")
+            info_data = info_resp.json() if info_resp.headers.get("content-type", "").startswith("application/json") else {}
+            info_res = info_data.get("result") or {} if info_data.get("ok") else {}
+            current_url = str(info_res.get("url") or "")
+            _TG_RUNTIME["webhook_url"] = current_url or None
+            _TG_RUNTIME["pending_update_count"] = int(info_res.get("pending_update_count") or 0)
+            last_tg_err = info_res.get("last_error_message")
+
+            if target_url and (force or current_url != target_url or last_tg_err):
+                payload: Dict[str, Any] = {
+                    "url": target_url,
+                    "allowed_updates": ["message", "edited_message", "callback_query"],
+                }
+                if secret:
+                    payload["secret_token"] = secret
+                set_resp = await client.post(f"{TELEGRAM_API_BASE}{token}/setWebhook", json=payload)
+                set_data = set_resp.json() if set_resp.headers.get("content-type", "").startswith("application/json") else {}
+                if set_resp.status_code == 200 and set_data.get("ok"):
+                    _TG_RUNTIME["webhook_url"] = target_url
+                    _TG_RUNTIME["webhook_ok"] = True
+                    _TG_RUNTIME["last_error"] = None
+                    logger.info("Telegram webhook registered cleanly at %s", target_url)
+                else:
+                    desc = set_data.get("description") or f"HTTP {set_resp.status_code}"
+                    _TG_RUNTIME["webhook_ok"] = False
+                    _TG_RUNTIME["last_error"] = f"setWebhook: {desc}"
+                    logger.warning("Telegram setWebhook failed: %s", desc)
+            elif target_url:
+                _TG_RUNTIME["webhook_ok"] = True
+                _TG_RUNTIME["last_error"] = None
+            else:
+                _TG_RUNTIME["webhook_ok"] = bool(current_url)
+                _TG_RUNTIME["last_error"] = last_tg_err or (None if current_url else "No HTTPS webhook URL configured")
+    except Exception as exc:
+        _TG_RUNTIME["webhook_ok"] = False
+        _TG_RUNTIME["last_error"] = type(exc).__name__
+        logger.warning("Telegram webhook check failed: %s", exc)
+
+    return status_snapshot()
 
 class TelegramSendResult(tuple):
     """
@@ -64,6 +163,28 @@ async def send_telegram_message(
                 return TelegramSendResult(True, "Message delivered successfully.", retryable=False, message_id=msg_id)
             
             error_desc = data.get("description", f"Telegram API error {resp.status_code}")
+
+            # If HTML entity parsing fails on dynamic text, resend as clean plain text so the user still gets the reply.
+            if parse_mode and resp.status_code == 400 and "parse entities" in error_desc.lower():
+                stripped = re.sub(
+                    r"</?(?:b|i|u|s|code|pre|a|tg-spoiler|blockquote)(?:\s[^>]*)?>",
+                    "",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+                plain_text = html.unescape(stripped)
+                plain_payload: Dict[str, Any] = {"chat_id": str(chat_id), "text": plain_text}
+                if reply_markup:
+                    plain_payload["reply_markup"] = reply_markup
+                retry_resp = await client.post(url, json=plain_payload)
+                retry_data = (
+                    retry_resp.json()
+                    if retry_resp.headers.get("content-type", "").startswith("application/json")
+                    else {}
+                )
+                if retry_resp.status_code == 200 and retry_data.get("ok") is True:
+                    msg_id = retry_data.get("result", {}).get("message_id")
+                    return TelegramSendResult(True, "Message delivered as plain text.", retryable=False, message_id=msg_id)
             
             # Rate limited or server errors are retryable
             if resp.status_code == 429 or resp.status_code in (500, 502, 503, 504):
@@ -158,38 +279,311 @@ async def handle_telegram_callback(conn, chat_id: str, data: str) -> str:
     return f"⏰ Snoozed the <b>{html.escape(step['company'])}</b> follow-up by 3 days."
 
 
+def _normalize_command(clean_text: str) -> str:
+    """Normalizes /command@BotUsername to /command while preserving arguments."""
+    if not clean_text.startswith("/"):
+        return clean_text
+    head, _, rest = clean_text.partition(" ")
+    if "@" in head:
+        head = head.split("@", 1)[0]
+    return f"{head} {rest}".strip() if rest else head
+
+
+async def _load_user_copilot_context(conn, user_id: str) -> Dict[str, Any]:
+    """Loads compact, fact-safe user memory for Gemini replies and interview prep."""
+    prof_row = await (
+        await conn.execute(
+            "SELECT full_name, first_name, college, degree, branch, graduation_year, summary "
+            "FROM profiles WHERE user_id = ?",
+            (user_id,),
+        )
+    ).fetchone()
+    profile = dict(prof_row) if prof_row else {}
+
+    app_rows = await (
+        await conn.execute(
+            "SELECT company, position, status, applied_at, notes FROM applications "
+            "WHERE user_id = ? ORDER BY updated_at DESC LIMIT 15",
+            (user_id,),
+        )
+    ).fetchall()
+    exp_rows = await (
+        await conn.execute(
+            "SELECT company, position, description FROM experiences WHERE user_id = ? LIMIT 6",
+            (user_id,),
+        )
+    ).fetchall()
+    proj_rows = await (
+        await conn.execute(
+            "SELECT name, technologies, description FROM projects WHERE user_id = ? LIMIT 6",
+            (user_id,),
+        )
+    ).fetchall()
+    ans_rows = await (
+        await conn.execute(
+            "SELECT question, answer, company FROM answers WHERE user_id = ? ORDER BY updated_at DESC LIMIT 8",
+            (user_id,),
+        )
+    ).fetchall()
+    steps = await outreach_service.list_outreach(conn, user_id, "scheduled", limit=8)
+    contacts = await outreach_service.list_contacts(conn, user_id)
+
+    return {
+        "profile": {k: v for k, v in profile.items() if v},
+        "applications": [
+            {
+                "company": r["company"],
+                "position": r["position"],
+                "status": r["status"],
+                "applied_at": str(r["applied_at"])[:10] if r["applied_at"] else None,
+                "notes": (r["notes"] or "")[:160] or None,
+            }
+            for r in app_rows
+        ],
+        "scheduled_followups": [
+            {
+                "company": s["company"],
+                "kind": s["kind"],
+                "due": str(s.get("due_at") or "")[:10],
+                "contact_email": s.get("contact_email") or s.get("hr_email"),
+            }
+            for s in steps
+        ],
+        "contacts": [
+            {"company": c["company"], "name": c.get("name"), "kind": c.get("kind"), "email": c.get("email")}
+            for c in contacts[:12]
+        ],
+        "experiences": [
+            {"company": e["company"], "position": e["position"], "summary": (e["description"] or "")[:160]}
+            for e in exp_rows
+        ],
+        "projects": [
+            {"name": p["name"], "tech": p["technologies"], "summary": (p["description"] or "")[:160]}
+            for p in proj_rows
+        ],
+        "saved_answers": [
+            {"question": a["question"], "answer": (a["answer"] or "")[:240]}
+            for a in ans_rows
+        ],
+    }
+
+
+async def _pair_telegram_account(conn, chat_id: str, raw_code: str) -> str:
+    """Consumes a one-time pairing code and welcomes the student with their live summary."""
+    code = raw_code.strip().upper()
+    code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+    cursor = await conn.execute(
+        "SELECT id, user_id, expires_at, used_at FROM pairing_codes "
+        "WHERE code_hash = ? AND device_type = 'telegram' AND used_at IS NULL",
+        (code_hash,),
+    )
+    pairing = await cursor.fetchone()
+    if not pairing:
+        return "❌ Invalid or unrecognized code. Please generate a new pairing code from your Dashboard Settings."
+
+    now_dt = datetime.now(timezone.utc)
+    expires_dt = datetime.fromisoformat(str(pairing["expires_at"]).replace("Z", "+00:00"))
+    if expires_dt.tzinfo is None:
+        expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+    if now_dt > expires_dt:
+        return "⚠️ This pairing code has expired. Please generate a new one from your dashboard."
+
+    matched_user_id = str(pairing["user_id"])
+    if hasattr(conn, "set_session_user"):
+        await conn.set_session_user(matched_user_id)
+    now = now_iso()
+
+    async with db_transaction(conn):
+        result = await conn.execute(
+            "UPDATE pairing_codes SET used_at = ? WHERE id = ? AND used_at IS NULL",
+            (now, pairing["id"]),
+        )
+        if result.rowcount == 0:
+            return "❌ This code has already been used. Please generate a fresh code from your dashboard."
+
+        await conn.execute(
+            """
+            INSERT INTO telegram_connections (id, user_id, chat_id, connected_at, is_active)
+            VALUES (?, ?, ?, ?, TRUE)
+            ON CONFLICT(chat_id) DO UPDATE SET user_id = excluded.user_id, is_active = TRUE, connected_at = excluded.connected_at;
+            """,
+            (new_uuid(), matched_user_id, str(chat_id), now),
+        )
+
+    prof = await (
+        await conn.execute("SELECT first_name, full_name FROM profiles WHERE user_id = ?", (matched_user_id,))
+    ).fetchone()
+    first = ((prof["first_name"] or prof["full_name"] or "") if prof else "").strip().split(" ")[0]
+    greeting_name = f", {html.escape(first)}" if first else ""
+
+    apps_row = await (
+        await conn.execute("SELECT count(*) as c FROM applications WHERE user_id = ?", (matched_user_id,))
+    ).fetchone()
+    total_apps = int(apps_row["c"]) if apps_row else 0
+
+    return (
+        f"✅ <b>Account successfully linked{greeting_name}!</b>\n"
+        f"ApplyRecall is now connected to your personal application memory "
+        f"(<b>{total_apps}</b> application{'s' if total_apps != 1 else ''} tracked).\n\n"
+        "You can talk to me naturally anytime:\n"
+        "• <i>\"What should I follow up on today?\"</i>\n"
+        "• <i>\"Draft a follow-up for [Company]\"</i>\n"
+        "• <i>\"Prep me for my [Company] interview\"</i>\n"
+        "• <i>\"Update [Company] to Interview\"</i>\n\n"
+        "Type /help for all shortcuts."
+    )
+
+
+async def _apply_status_update(conn, user_id: str, target_company: str, matched_status: str) -> str:
+    """Finds the matching application and records a status update transactionally."""
+    cursor = await conn.execute(
+        "SELECT id, company, position, status FROM applications WHERE user_id = ? AND lower(company) LIKE ?",
+        (user_id, f"%{target_company.lower()}%"),
+    )
+    apps = await cursor.fetchall()
+    if not apps:
+        return f"I couldn't find an application for '{html.escape(target_company)}'. Please check the company name."
+
+    if len(apps) > 1:
+        lines = [
+            f"You have {len(apps)} applications matching '{html.escape(target_company)}'. Which one would you like to update?\n"
+        ]
+        for i, a in enumerate(apps, 1):
+            lines.append(
+                f"{i}. <b>{html.escape(a['company'])}</b> — {html.escape(a['position'])} (<i>{html.escape(a['status'])}</i>)"
+            )
+        lines.append(
+            f"\nPlease be specific, e.g.: \"Update {html.escape(apps[0]['company'])} {html.escape(apps[0]['position'])} to {matched_status}\""
+        )
+        return "\n".join(lines)
+
+    app = apps[0]
+    old_status = app["status"]
+    app_id = app["id"]
+    now = now_iso()
+
+    async with db_transaction(conn):
+        await conn.execute(
+            "UPDATE applications SET status = ?, updated_at = ? WHERE id = ?",
+            (matched_status, now, app_id),
+        )
+        await conn.execute(
+            """
+            INSERT INTO application_events (id, user_id, application_id, event_type, previous_value, new_value, description, created_at)
+            VALUES (?, ?, ?, 'status_change', ?, ?, 'Status updated via Telegram Assistant', ?);
+            """,
+            (new_uuid(), user_id, app_id, old_status, matched_status, now),
+        )
+        if matched_status in {"Rejected", "Withdrawn", "Offer"}:
+            await conn.execute(
+                """
+                UPDATE reminders
+                SET status = 'cancelled', claim_token = NULL, processing_started_at = NULL, processing_expires_at = NULL, updated_at = ?
+                WHERE application_id = ? AND status IN ('pending', 'snoozed', 'processing')
+                """,
+                (now, app_id),
+            )
+            await outreach_service.cancel_plan(conn, user_id, str(app_id))
+
+    return (
+        f"✅ <b>Updated {html.escape(app['company'])}!</b>\n\n"
+        f"Role: {html.escape(app['position'])}\n"
+        f"Previous status: {html.escape(old_status)}\n"
+        f"New status: <b>{html.escape(matched_status)}</b>"
+    )
+
+
+async def _draft_followup_for_company(conn, user_id: str, target_company: str) -> Optional[str]:
+    cursor = await conn.execute(
+        "SELECT id, company, position FROM applications WHERE user_id = ? AND lower(company) LIKE ? LIMIT 1",
+        (user_id, f"%{target_company.lower()}%"),
+    )
+    app = await cursor.fetchone()
+    if not app:
+        return None
+    scheduled = await outreach_service.list_outreach(conn, user_id, "scheduled")
+    step = next(
+        (item for item in scheduled if str(item["application_id"]) == str(app["id"])),
+        None,
+    )
+    if step:
+        draft = await outreach_service.draft_step(conn, user_id, step["id"])
+    else:
+        draft = await outreach_service.preview_draft(conn, user_id, str(app["id"]), kind="follow_up")
+    if not draft:
+        return "I couldn't draft that follow-up. Please try again from the dashboard."
+    return _format_draft(app["company"], app["position"], draft)
+
+
+async def _prep_for_company(conn, user_id: str, target_company: str) -> str:
+    cursor = await conn.execute(
+        "SELECT id, company, position, description, notes FROM applications "
+        "WHERE user_id = ? AND lower(company) LIKE ? LIMIT 1",
+        (user_id, f"%{target_company.lower()}%"),
+    )
+    app = await cursor.fetchone()
+    if not app:
+        return f"I couldn't find an application matching '{html.escape(target_company)}'."
+
+    ctx = await _load_user_copilot_context(conn, user_id)
+    brief = await ai.generate_interview_prep(
+        company=app["company"],
+        position=app["position"],
+        description=app["description"],
+        notes=app["notes"],
+        context=ctx,
+    )
+    if brief:
+        return (
+            f"🎯 <b>Gemini Interview Prep — {html.escape(app['company'])} ({html.escape(app['position'])})</b>\n\n"
+            f"{html.escape(brief)}"
+        )
+    return (
+        f"🎯 <b>Interview Prep — {html.escape(app['company'])} ({html.escape(app['position'])})</b>\n\n"
+        "• Review 2 projects from your ApplyRecall profile that match this role.\n"
+        "• Prepare a crisp 60-second walkthrough of why you want this team.\n"
+        "• Ask one question about what success looks like in the first 90 days."
+    )
+
+
 async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
     """
-    Parses and handles Telegram conversational commands and queries.
-    Friendly, short, informative and direct.
+    Parses and handles Telegram conversational commands and Gemini natural-language queries.
     Enforces authenticated user RLS context for all student queries and updates.
     """
-    clean_text = text.strip()
+    clean_text = _normalize_command(text.strip())
     user_id = await get_user_by_chat_id(conn, chat_id)
     if user_id and hasattr(conn, "set_session_user"):
         await conn.set_session_user(user_id)
-    
-    # 1. Unauthenticated commands
+
+    bot_handle = status_snapshot()["bot_username"]
+
+    # 1. /start (handles deep-link ?start=CODE auto-pairing!)
     if clean_text.startswith("/start"):
+        parts = clean_text.split(maxsplit=1)
+        if len(parts) == 2 and parts[1].strip():
+            return await _pair_telegram_account(conn, chat_id, parts[1])
         if user_id:
             return (
                 "👋 <b>Welcome back to ApplyRecall!</b>\n\n"
-                "Your account is connected. You can ask me:\n"
+                "Your account is connected. Ask me anything naturally:\n"
                 "• <i>\"What's happening with my applications?\"</i>\n"
                 "• <i>\"Any update from Acme?\"</i>\n"
                 "• <i>\"Update Acme to interview\"</i>\n"
                 "• <i>\"Draft a follow-up for Acme\"</i>\n"
-                "• <i>\"Show my follow-ups\"</i>\n"
-                "• <i>\"Show my interviews\"</i>"
+                "• <i>\"Prep me for Acme interview\"</i>\n"
+                "• <i>\"Show my follow-ups\"</i>"
             )
         return (
             "👋 <b>Welcome to ApplyRecall!</b>\n\n"
-            "I'm your personal job application assistant.\n\n"
-            "To connect your account, open your ApplyRecall dashboard settings, "
-            "generate a one-time Telegram pairing code, and send it here:\n\n"
+            "I'm your AI job application assistant.\n\n"
+            "To connect your account, open your ApplyRecall dashboard <b>Settings</b>, "
+            "click <b>Generate Code</b> under Telegram, and either tap <b>Open @"
+            f"{html.escape(bot_handle)}</b> or send:\n\n"
             "<code>/link YOUR_CODE</code>"
         )
-        
+
     if clean_text.startswith("/help"):
         return (
             "📌 <b>ApplyRecall Bot Commands</b>\n\n"
@@ -197,61 +591,23 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
             "/applications - List all active applications\n"
             "/reminders - Check pending follow-up reminders\n"
             "/followups - Your follow-up queue\n"
+            "/prep &lt;company&gt; - Gemini interview prep brief\n"
             "/contacts [company] - People you can email\n"
             "/addcontact Company | Name | email | kind\n"
             "/referral Company - Draft a referral ask\n"
             "/link &lt;code&gt; - Connect your dashboard account\n\n"
-            "<b>Conversational actions:</b>\n"
-            "• <i>\"Any update from [Company]?\"</i>\n"
-            "• <i>\"Update [Company] to [Status]\"</i>\n"
-            "• <i>\"Draft a follow-up for [Company]\"</i>\n"
-            "• <i>\"Remind me about [Company] tomorrow\"</i>"
+            "<b>Or just chat naturally (powered by Gemini):</b>\n"
+            "• <i>\"What should I focus on today?\"</i>\n"
+            "• <i>\"Got shortlisted at Michelin\"</i>\n"
+            "• <i>\"Help me answer why Razorpay\"</i>\n"
+            "• <i>\"Draft a follow-up for Acme\"</i>"
         )
 
     if clean_text.startswith("/link"):
         parts = clean_text.split()
         if len(parts) < 2:
             return "Please provide your one-time code: <code>/link YOUR_CODE</code>"
-        code = parts[1].strip().upper()
-        code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
-        
-        # Verify code using the hash atomically
-        cursor = await conn.execute(
-            "SELECT id, user_id, expires_at, used_at FROM pairing_codes WHERE code_hash = ? AND device_type = 'telegram' AND used_at IS NULL",
-            (code_hash,)
-        )
-        pairing = await cursor.fetchone()
-
-        if not pairing:
-            return "❌ Invalid or unrecognized code. Please generate a new pairing code from your Dashboard Settings."
-            
-        now_dt = datetime.now(timezone.utc)
-        expires_dt = datetime.fromisoformat(pairing["expires_at"].replace("Z", "+00:00"))
-        if now_dt > expires_dt:
-            return "⚠️ This pairing code has expired. Please generate a new one from your dashboard."
-            
-        matched_user_id = str(pairing["user_id"])
-        if hasattr(conn, "set_session_user"):
-            await conn.set_session_user(matched_user_id)
-        now = now_iso()
-        
-        # Mark code used atomically and bind telegram connection in a single transaction
-        async with db_transaction(conn):
-            result = await conn.execute(
-                "UPDATE pairing_codes SET used_at = ? WHERE id = ? AND used_at IS NULL",
-                (now, pairing["id"])
-            )
-            if result.rowcount == 0:
-                return "❌ This code has already been used. Please generate a fresh code from your dashboard."
-            
-            # Insert or update telegram connection
-            await conn.execute("""
-            INSERT INTO telegram_connections (id, user_id, chat_id, connected_at, is_active)
-            VALUES (?, ?, ?, ?, TRUE)
-            ON CONFLICT(chat_id) DO UPDATE SET user_id = excluded.user_id, is_active = TRUE, connected_at = excluded.connected_at;
-            """, (new_uuid(), matched_user_id, str(chat_id), now))
-        
-        return "✅ <b>Account successfully linked!</b>\nApplyRecall is now connected to your personal application memory."
+        return await _pair_telegram_account(conn, chat_id, parts[1])
 
     # If user is not linked, reject other commands
     if not user_id:
@@ -266,26 +622,25 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
     if clean_text.startswith("/summary") or "what's happening" in lower_text or "summary" in lower_text or "pending" in lower_text or "how many" in lower_text:
         cursor = await conn.execute(
             "SELECT status, count(*) as count FROM applications WHERE user_id = ? GROUP BY status",
-            (user_id,)
+            (user_id,),
         )
         rows = await cursor.fetchall()
         counts = {r["status"]: r["count"] for r in rows}
         total = sum(counts.values())
-        
+
         awaiting = counts.get("Applied", 0) + counts.get("Saved", 0)
         interviews = counts.get("Interview", 0)
         rejected = counts.get("Rejected", 0)
         offers = counts.get("Offer", 0)
-        
-        # Pending reminders
+
         now_time = now_iso()
         cursor = await conn.execute(
             "SELECT count(*) as due_count FROM reminders WHERE user_id = ? AND status = 'pending' AND reminder_at <= ?",
-            (user_id, now_time)
+            (user_id, now_time),
         )
         due_row = await cursor.fetchone()
         due_followups = due_row["due_count"] if due_row else 0
-        
+
         return (
             f"Here's your current application summary.\n\n"
             f"<b>{total}</b> applications tracked.\n\n"
@@ -300,148 +655,88 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
     if clean_text.startswith("/applications") or "what applications" in lower_text or "list applications" in lower_text:
         cursor = await conn.execute(
             "SELECT company, position, status, applied_at FROM applications WHERE user_id = ? ORDER BY created_at DESC LIMIT 10",
-            (user_id,)
+            (user_id,),
         )
         apps = await cursor.fetchall()
         if not apps:
             return "You haven't saved any applications yet. Open a job in Chrome to save one!"
-            
+
         lines = ["<b>Your recent applications:</b>\n"]
         for a in apps:
-            lines.append(f"• <b>{a['company']}</b> — {a['position']} (<i>{a['status']}</i>)")
+            lines.append(
+                f"• <b>{html.escape(a['company'])}</b> — {html.escape(a['position'])} (<i>{html.escape(a['status'])}</i>)"
+            )
         return "\n".join(lines)
 
     # 4. Show interviews
     if "interview" in lower_text and ("show" in lower_text or "what" in lower_text or "my" in lower_text):
         cursor = await conn.execute(
             "SELECT company, position, notes FROM applications WHERE user_id = ? AND status = 'Interview'",
-            (user_id,)
+            (user_id,),
         )
         apps = await cursor.fetchall()
         if not apps:
             return "No interviews currently scheduled. Keep going!"
         lines = ["🎯 <b>Your active interviews:</b>\n"]
         for a in apps:
-            lines.append(f"• <b>{a['company']}</b> — {a['position']}")
+            lines.append(f"• <b>{html.escape(a['company'])}</b> — {html.escape(a['position'])}")
             if a["notes"]:
-                lines.append(f"  <i>Note: {a['notes']}</i>")
+                lines.append(f"  <i>Note: {html.escape(a['notes'])}</i>")
         return "\n".join(lines)
 
     # 5. Check reminders
     if clean_text.startswith("/reminders") or "follow up on today" in lower_text or "reminders" in lower_text:
-        cursor = await conn.execute("""
-        SELECT r.id, r.reminder_at, a.company, a.position 
-        FROM reminders r
-        JOIN applications a ON r.application_id = a.id
-        WHERE r.user_id = ? AND r.status = 'pending'
-        ORDER BY r.reminder_at ASC LIMIT 5
-        """, (user_id,))
+        cursor = await conn.execute(
+            """
+            SELECT r.id, r.reminder_at, a.company, a.position
+            FROM reminders r
+            JOIN applications a ON r.application_id = a.id
+            WHERE r.user_id = ? AND r.status = 'pending'
+            ORDER BY r.reminder_at ASC LIMIT 5
+            """,
+            (user_id,),
+        )
         reminders = await cursor.fetchall()
         if not reminders:
             return "🎉 Nothing needs your attention right now! No pending follow-up reminders."
-            
+
         lines = ["⏰ <b>Upcoming Follow-ups:</b>\n"]
         for r in reminders:
-            dt = r["reminder_at"][:10]
-            lines.append(f"• <b>{r['company']}</b> ({r['position']}) — Due: {dt}")
+            dt = str(r["reminder_at"] or "")[:10]
+            lines.append(f"• <b>{html.escape(r['company'])}</b> ({html.escape(r['position'])}) — Due: {dt}")
         return "\n".join(lines)
 
-    # 6. Status update query: e.g. "Update Acme to interview" or "Update Razorpay to Interview"
+    # 5b. Interview Prep command
+    if clean_text.startswith("/prep"):
+        target = clean_text[len("/prep"):].strip()
+        if not target:
+            return "Usage: <code>/prep Company Name</code>"
+        return await _prep_for_company(conn, user_id, target)
+
+    # 6. Status update query: e.g. "Update Acme to interview"
     update_match = re.search(r"update\s+(.+?)\s+to\s+([a-zA-Z\s]+)", clean_text, re.IGNORECASE)
     if update_match:
         target_company = update_match.group(1).strip()
         new_status_raw = update_match.group(2).strip().capitalize()
-        
-        # Normalize status
-        valid_statuses = {"Saved", "Applied", "Assessment", "Interview", "Offer", "Rejected", "Withdrawn"}
-        matched_status = None
-        for s in valid_statuses:
-            if s.lower() == new_status_raw.lower():
-                matched_status = s
-                break
-                
+        matched_status = next((s for s in VALID_STATUSES if s.lower() == new_status_raw.lower()), None)
         if not matched_status:
-            return f"Unknown status '{new_status_raw}'. Valid statuses are: Saved, Applied, Assessment, Interview, Offer, Rejected, Withdrawn."
-            
-        # Find matching applications — handle ambiguous matches cleanly
-        cursor = await conn.execute(
-            "SELECT id, company, position, status FROM applications WHERE user_id = ? AND lower(company) LIKE ?",
-            (user_id, f"%{target_company.lower()}%")
-        )
-        apps = await cursor.fetchall()
-        
-        if not apps:
-            return f"I couldn't find an application for '{target_company}'. Please check the company name."
-        
-        if len(apps) > 1:
-            lines = [f"You have {len(apps)} applications matching '{target_company}'. Which one would you like to update?\n"]
-            for i, a in enumerate(apps, 1):
-                lines.append(f"{i}. <b>{a['company']}</b> — {a['position']} (<i>{a['status']}</i>)")
-            lines.append(f"\nPlease be specific, e.g.: \"Update {apps[0]['company']} {apps[0]['position']} to {matched_status}\"")
-            return "\n".join(lines)
-
-        app = apps[0]
-        old_status = app["status"]
-        app_id = app["id"]
-        
-        # Update the application and log event in a single atomic transaction
-        now = now_iso()
-        async with db_transaction(conn):
-            await conn.execute("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?", (matched_status, now, app_id))
-            
-            # Log event in application_events
-            await conn.execute("""
-            INSERT INTO application_events (id, user_id, application_id, event_type, previous_value, new_value, description, created_at)
-            VALUES (?, ?, ?, 'status_change', ?, ?, 'Status updated via Telegram Assistant', ?);
-            """, (new_uuid(), user_id, app_id, old_status, matched_status, now))
-
-            # If transition to terminal status (Rejected, Withdrawn, Offer), cancel pending/in-flight reminders
-            if matched_status in {"Rejected", "Withdrawn", "Offer"}:
-                await conn.execute("""
-                UPDATE reminders
-                SET status = 'cancelled', claim_token = NULL, processing_started_at = NULL, processing_expires_at = NULL, updated_at = ?
-                WHERE application_id = ? AND status IN ('pending', 'snoozed', 'processing')
-                """, (now, app_id))
-        
-        return (
-            f"✅ <b>Updated {app['company']}!</b>\n\n"
-            f"Role: {app['position']}\n"
-            f"Previous status: {old_status}\n"
-            f"New status: <b>{matched_status}</b>"
-        )
+            return (
+                f"Unknown status '{html.escape(new_status_raw)}'. "
+                "Valid statuses are: Saved, Applied, Assessment, Interview, Offer, Rejected, Withdrawn."
+            )
+        return await _apply_status_update(conn, user_id, target_company, matched_status)
 
     # 7. Follow-up draft generation: e.g. "Draft a follow-up for Acme"
     if "follow-up" in lower_text or "follow up" in lower_text:
         comp_match = re.search(r"for\s+(.+)", clean_text, re.IGNORECASE)
         target_company = comp_match.group(1).strip() if comp_match else ""
         if not target_company:
-            # Try to extract company word
             words = [w for w in clean_text.split() if w.lower() not in ["draft", "a", "follow-up", "follow", "up", "for", "email"]]
             target_company = " ".join(words).strip()
-            
         if target_company:
-            cursor = await conn.execute(
-                "SELECT id, company, position, applied_at, hr_email FROM applications WHERE user_id = ? AND lower(company) LIKE ? LIMIT 1",
-                (user_id, f"%{target_company.lower()}%")
-            )
-            app = await cursor.fetchone()
-            if app:
-                # Prefer the scheduled Autopilot step so the draft matches its stage.
-                scheduled = await outreach_service.list_outreach(conn, user_id, "scheduled")
-                step = next(
-                    (item for item in scheduled if str(item["application_id"]) == str(app["id"])),
-                    None,
-                )
-                if step:
-                    draft = await outreach_service.draft_step(conn, user_id, step["id"])
-                else:
-                    draft = await outreach_service.preview_draft(
-                        conn, user_id, str(app["id"]), kind="follow_up"
-                    )
-                if not draft:
-                    return "I couldn't draft that follow-up. Please try again from the dashboard."
-
-                return _format_draft(app["company"], app["position"], draft)
+            draft_msg = await _draft_followup_for_company(conn, user_id, target_company)
+            if draft_msg:
+                return draft_msg
 
     # 8. Follow-up Autopilot queue
     if clean_text.startswith("/followups") or clean_text.startswith("/outreach") or "show my follow" in lower_text:
@@ -489,7 +784,7 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
         await conn.commit()
         return (
             f"✅ Saved <b>{html.escape(row.get('name') or row.get('email') or 'contact')}</b> "
-            f"at {html.escape(row['company'])} ({row.get('kind')}).\n\n"
+            f"at {html.escape(row['company'])} ({html.escape(str(row.get('kind') or 'other'))}).\n\n"
             f"<i>Use \"Draft a follow-up for {html.escape(row['company'])}\" when you're ready.</i>"
         )
 
@@ -506,7 +801,7 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
             who = contact.get("name") or contact.get("email") or "Unnamed"
             lines.append(
                 f"• <b>{html.escape(contact['company'])}</b> — {html.escape(who)} "
-                f"({contact.get('kind')}) · {html.escape(contact.get('email') or 'no email')}"
+                f"({html.escape(str(contact.get('kind') or 'other'))}) · {html.escape(contact.get('email') or 'no email')}"
             )
         return "\n".join(lines)
 
@@ -537,38 +832,72 @@ async def handle_telegram_text(conn, chat_id: str, text: str) -> str:
     # 10. Company query: e.g. "Any update from Acme?" or "When did I apply to Acme?"
     clean_words = [re.sub(r"[^\w]", "", w) for w in clean_text.split()]
     words = [w for w in clean_words if len(w) > 2 and w.lower() not in STOPWORDS_TG]
-    if words:
+    if words and any(phrase in lower_text for phrase in ("update", "status", "when did", "applied")):
         for candidate in words:
             cursor = await conn.execute(
                 "SELECT id, company, position, status, applied_at FROM applications WHERE user_id = ? AND lower(company) LIKE ? LIMIT 1",
-                (user_id, f"%{candidate.lower()}%")
+                (user_id, f"%{candidate.lower()}%"),
             )
             app = await cursor.fetchone()
             if app:
                 days_ago = ""
                 if app["applied_at"]:
                     try:
-                        app_dt = datetime.fromisoformat(app["applied_at"].replace("Z", "+00:00"))
-                        now_dt = datetime.now(timezone.utc)
-                        delta = (now_dt - app_dt).days
+                        app_dt = datetime.fromisoformat(str(app["applied_at"]).replace("Z", "+00:00"))
+                        if app_dt.tzinfo is None:
+                            app_dt = app_dt.replace(tzinfo=timezone.utc)
+                        delta = (datetime.now(timezone.utc) - app_dt).days
                         days_ago = f"You applied {delta} days ago."
                     except Exception:
                         pass
-                        
+
                 return (
-                    f"Your last recorded status for <b>{app['company']}</b> is <b>{app['status']}</b>.\n\n"
-                    f"Role: {app['position']}\n"
+                    f"Your last recorded status for <b>{html.escape(app['company'])}</b> is <b>{html.escape(app['status'])}</b>.\n\n"
+                    f"Role: {html.escape(app['position'])}\n"
                     f"{days_ago} No new employer update has been recorded.\n\n"
-                    f"Would you like me to prepare a follow-up? Reply: <i>\"Draft a follow-up for {app['company']}\"</i>"
+                    f"Would you like me to prepare a follow-up? Reply: <i>\"Draft a follow-up for {html.escape(app['company'])}\"</i>"
                 )
 
-    # Fallback
+    # 11. Gemini natural-language copilot for conversational queries, coaching, prep, indirect status updates
+    if ai.is_configured():
+        ctx = await _load_user_copilot_context(conn, user_id)
+        copilot = await ai.telegram_copilot(message=clean_text, context=ctx)
+        if copilot:
+            intent = copilot.get("intent")
+            comp = copilot.get("company") or ""
+            new_st = copilot.get("new_status") or ""
+            if intent == "update_status" and comp and new_st in VALID_STATUSES:
+                return await _apply_status_update(conn, user_id, comp, new_st)
+            if intent == "draft_followup" and comp:
+                draft_msg = await _draft_followup_for_company(conn, user_id, comp)
+                if draft_msg:
+                    return draft_msg
+            if intent == "prep_tips" and comp:
+                return await _prep_for_company(conn, user_id, comp)
+            return html.escape(copilot["reply"])
+
+    # Deterministic company fallback if Gemini is off
+    if words:
+        for candidate in words:
+            cursor = await conn.execute(
+                "SELECT id, company, position, status, applied_at FROM applications WHERE user_id = ? AND lower(company) LIKE ? LIMIT 1",
+                (user_id, f"%{candidate.lower()}%"),
+            )
+            app = await cursor.fetchone()
+            if app:
+                return (
+                    f"Your last recorded status for <b>{html.escape(app['company'])}</b> is <b>{html.escape(app['status'])}</b>.\n"
+                    f"Role: {html.escape(app['position'])}"
+                )
+
+    # Final fallback menu
     return (
         "I'm here to help with your applications. You can ask:\n"
         "• <i>\"What's happening with my applications?\"</i>\n"
         "• <i>\"Any update from [Company]?\"</i>\n"
         "• <i>\"Update [Company] to Interview\"</i>\n"
         "• <i>\"Draft a follow-up for [Company]\"</i>\n"
+        "• <i>\"Prep me for [Company] interview\"</i>\n"
         "Type /help for all options."
     )
 

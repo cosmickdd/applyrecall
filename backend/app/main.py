@@ -24,17 +24,20 @@ async def lifespan(app: FastAPI):
     # Startup: validate production requirements and initialize database schema
     settings.validate_production()
     await init_db()
+    from app.services import telegram_service
+    webhook_task = asyncio.create_task(telegram_service.ensure_telegram_webhook())
     worker_task = None
     if settings.ENABLE_EMBEDDED_WORKER:
         from app.worker import start_worker_loop
         worker_task = asyncio.create_task(start_worker_loop(interval_seconds=settings.WORKER_INTERVAL_SECONDS))
     yield
-    if worker_task:
-        worker_task.cancel()
-        try:
-            await worker_task
-        except (asyncio.CancelledError, Exception):
-            pass
+    for bg_task in (webhook_task, worker_task):
+        if bg_task:
+            bg_task.cancel()
+            try:
+                await bg_task
+            except (asyncio.CancelledError, Exception):
+                pass
     # Shutdown: close database connection pools
     if settings.use_postgres:
         from app.database import close_all_pg_pools
@@ -83,8 +86,12 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    from app.services import ai
-    return {"status": "healthy", "gemini": ai.status_snapshot()}
+    from app.services import ai, telegram_service
+    return {
+        "status": "healthy",
+        "gemini": ai.status_snapshot(),
+        "telegram": telegram_service.status_snapshot(),
+    }
 
 
 @app.get("/api/ai/status")

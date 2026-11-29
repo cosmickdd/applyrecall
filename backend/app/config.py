@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import os
 import re
 import urllib.parse
@@ -42,8 +44,12 @@ class Settings:
 
     # Telegram
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    TELEGRAM_BOT_USERNAME: str = (
+        os.getenv("TELEGRAM_BOT_USERNAME", "APPLYRECALLBOT").strip().lstrip("@") or "APPLYRECALLBOT"
+    )
     TELEGRAM_WEBHOOK_URL: str = os.getenv("TELEGRAM_WEBHOOK_URL", "").strip()
     TELEGRAM_WEBHOOK_SECRET: str = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    RENDER_EXTERNAL_URL: str = os.getenv("RENDER_EXTERNAL_URL", "").strip()
 
     # Security — Supabase JWT verification
     SUPABASE_JWT_SECRET: str = os.getenv("SUPABASE_JWT_SECRET", "").strip()
@@ -102,6 +108,29 @@ class Settings:
     def worker_postgres_dsn(self) -> str:
         """DSN for background reminder worker (applyrecall_worker)."""
         return _sanitize_dsn(self.WORKER_DATABASE_URL or self.DATABASE_URL)
+
+    @property
+    def effective_telegram_webhook_url(self) -> str:
+        """Resolves public HTTPS webhook URL for Telegram Bot API registration."""
+        if self.TELEGRAM_WEBHOOK_URL and self.TELEGRAM_WEBHOOK_URL.startswith("https://"):
+            return self.TELEGRAM_WEBHOOK_URL.strip()
+        for base in (self.RENDER_EXTERNAL_URL, self.API_URL):
+            if base and base.startswith("https://"):
+                return f"{base.rstrip('/')}/api/telegram/webhook"
+        return ""
+
+    @property
+    def effective_telegram_webhook_secret(self) -> str:
+        """Uses explicit TELEGRAM_WEBHOOK_SECRET or derives a stable HMAC secret in production."""
+        if self.TELEGRAM_WEBHOOK_SECRET:
+            return self.TELEGRAM_WEBHOOK_SECRET
+        if self.is_production and self.TELEGRAM_BOT_TOKEN:
+            return hmac.new(
+                self.TELEGRAM_BOT_TOKEN.encode("utf-8"),
+                b"applyrecall-telegram-webhook-secret",
+                hashlib.sha256,
+            ).hexdigest()[:48]
+        return ""
 
     @property
     def cors_origins(self) -> list[str]:

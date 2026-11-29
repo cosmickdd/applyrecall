@@ -803,3 +803,107 @@ def composer_links(subject: str, body: str, email: str) -> Dict[str, str]:
         {"view": "cm", "fs": "1", "to": target, "su": subject, "body": body}
     )
     return {"mailto_url": mailto_url, "gmail_url": gmail_url}
+
+
+TELEGRAM_COPILOT_SYSTEM_INSTRUCTION = (
+    "You are ApplyRecall's friendly Telegram career assistant for a student job seeker. "
+    "Use ONLY the real data inside USER_CONTEXT JSON (profile, experiences, projects, "
+    "applications, followups, contacts, saved_answers). NEVER invent companies, interviews, "
+    "contacts, metrics, or dates. Write concise, mobile-friendly plain text (under 160 words, "
+    "bullet points with '•', NO markdown like **bold**, __italic__, or # headings). "
+    "If the student reports a status change for a tracked company (e.g., got an OA/assessment, "
+    "shortlisted for interview, received an offer, got rejected, or withdrew), set intent='update_status', "
+    "company to the exact tracked company name, and new_status to one of "
+    "Saved/Applied/Assessment/Interview/Offer/Rejected/Withdrawn. "
+    "If they ask to draft a follow-up email or referral/cold DM for a tracked company, set "
+    "intent='draft_followup' or 'draft_referral' and company to that company name. "
+    "If they ask for interview prep or help answering an application essay question, answer "
+    "directly in 'reply' using their real projects, experiences, and saved answers."
+)
+
+TELEGRAM_COPILOT_SCHEMA: Dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "intent": {
+            "type": "STRING",
+            "enum": ["chat_reply", "update_status", "draft_followup", "draft_referral", "prep_tips"],
+        },
+        "company": {"type": "STRING"},
+        "new_status": {
+            "type": "STRING",
+            "enum": ["", "Saved", "Applied", "Assessment", "Interview", "Offer", "Rejected", "Withdrawn"],
+        },
+        "reply": {"type": "STRING"},
+    },
+    "required": ["intent", "reply"],
+}
+
+
+async def telegram_copilot(
+    *,
+    message: str,
+    context: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Understands free-form Telegram messages using Gemini grounded in live student context."""
+    text = (message or "").strip()
+    if not text or not is_configured():
+        return None
+    prompt = (
+        f"STUDENT_MESSAGE: {text[:800]}\n"
+        f"USER_CONTEXT (JSON): {json.dumps(context, ensure_ascii=False)[:9000]}"
+    )
+    result = await generate_json(
+        system_instruction=TELEGRAM_COPILOT_SYSTEM_INSTRUCTION,
+        prompt=prompt,
+        response_schema=TELEGRAM_COPILOT_SCHEMA,
+        temperature=0.45,
+        max_output_tokens=900,
+    )
+    if not result:
+        return None
+    parsed, model = result
+    reply = _clean_ai_str(parsed.get("reply"), 1800)
+    if not reply:
+        return None
+    return {
+        "intent": _clean_ai_str(parsed.get("intent"), 40) or "chat_reply",
+        "company": _clean_ai_str(parsed.get("company"), 160),
+        "new_status": _clean_ai_str(parsed.get("new_status"), 40),
+        "reply": reply,
+        "model": model,
+    }
+
+
+async def generate_interview_prep(
+    *,
+    company: str,
+    position: str,
+    description: Optional[str],
+    notes: Optional[str],
+    context: Dict[str, Any],
+) -> Optional[str]:
+    """Generates a focused, mobile-ready interview prep brief grounded in the student's profile."""
+    if not is_configured():
+        return None
+    prompt = (
+        f"Prepare a concise Telegram interview prep brief for {company} ({position}).\n"
+        f"Role notes/JD: {(description or '')[:1800]} {(notes or '')[:400]}\n"
+        f"Student background (JSON): {json.dumps(context, ensure_ascii=False)[:6000]}\n"
+        "Include: (1) 2 topics/questions likely to come up for this role, "
+        "(2) 2 talking points tying their real projects/experiences to this company, "
+        "(3) 1 smart question to ask the interviewer. Plain text with '•' bullets, under 180 words."
+    )
+    result = await generate_json(
+        system_instruction="You prepare concise, accurate interview briefs from real student background. No fabrication, no markdown syntax.",
+        prompt=prompt,
+        response_schema={
+            "type": "OBJECT",
+            "properties": {"brief": {"type": "STRING"}},
+            "required": ["brief"],
+        },
+        temperature=0.45,
+        max_output_tokens=900,
+    )
+    if not result:
+        return None
+    return _clean_ai_str(result[0].get("brief"), 1800) or None

@@ -13,6 +13,7 @@ import {
   Puzzle,
   LogOut,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, COUNTS_CHANGED_EVENT } from '@/lib/api';
@@ -167,7 +168,7 @@ export default function Sidebar() {
           <div className="flex items-center justify-between text-[11.5px]">
             <div className="flex items-center gap-2 text-ink-secondary group-hover:text-ink-primary font-medium">
               <Send className="w-3.5 h-3.5 text-ink-muted group-hover:text-brand-blue" strokeWidth={2} />
-              <span>Telegram Alerts</span>
+              <span>Telegram Bot</span>
             </div>
             <span
               className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
@@ -180,6 +181,20 @@ export default function Sidebar() {
             </span>
           </div>
         </Link>
+
+        <a
+          href="https://t.me/APPLYRECALLBOT"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between px-3 py-2 rounded-[14px] bg-sky-50/80 hover:bg-sky-100/80 border border-sky-200/80 text-[11.5px] font-semibold text-sky-700 transition-colors"
+          title="Open ApplyRecall bot in Telegram"
+        >
+          <span className="flex items-center gap-1.5">
+            <Send className="w-3 h-3" />
+            <span>Open @APPLYRECALLBOT</span>
+          </span>
+          <ExternalLink className="w-3 h-3 opacity-80" />
+        </a>
 
         {/* User Card */}
         <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-full hover:bg-brand-soft transition-colors">

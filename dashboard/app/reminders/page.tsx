@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import TopBar from '@/components/TopBar';
 import FollowUpModal from '@/components/FollowUpModal';
-import { Calendar, CheckCircle, Mail, Trash2, RefreshCw, AlertCircle, ArrowRight } from 'lucide-react';
+import { Calendar, CheckCircle, Mail, Trash2, RefreshCw, AlertCircle, ArrowRight, Send, ExternalLink } from 'lucide-react';
 import { api } from '@/lib/api';
 
 const KIND_LABELS: Record<string, string> = {
@@ -99,7 +99,18 @@ export default function RemindersPage() {
               Scheduled follow-ups and custom reminders in one place.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <a
+              href="https://t.me/APPLYRECALLBOT"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 text-sky-700 border border-sky-200 rounded-btn text-xs font-semibold hover:bg-sky-100 transition-colors shadow-subtle"
+              title="Chat with @APPLYRECALLBOT on Telegram"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>@APPLYRECALLBOT</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
             <Link
               href="/outreach"
               className="flex items-center gap-2 px-3.5 py-2 bg-brand-surface text-ink-primary border border-edge-default rounded-btn text-xs font-semibold hover:bg-brand-subtle transition-colors shadow-subtle"

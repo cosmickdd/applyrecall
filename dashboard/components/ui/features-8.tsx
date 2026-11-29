@@ -199,9 +199,14 @@ export function Features() {
                     </span>
                   </div>
                   <div className="relative flex w-[calc(50%+0.875rem)] items-center justify-end gap-2">
-                    <span className="block h-fit rounded-lg border border-[#E6EBF4] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] shadow-sm">
-                      Telegram
-                    </span>
+                    <a
+                      href="https://t.me/APPLYRECALLBOT"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block h-fit rounded-lg border border-[#E6EBF4] bg-white px-2.5 py-1 text-xs font-medium text-[#2142E7] shadow-sm hover:border-[#2142E7]/40 transition-colors"
+                    >
+                      @APPLYRECALLBOT
+                    </a>
                     <div className="flex size-7 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700 ring-4 ring-white">
                       <Send className="h-3 w-3" />
                     </div>

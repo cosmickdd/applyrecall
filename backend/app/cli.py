@@ -35,21 +35,21 @@ async def register_webhook(url: Optional[str] = None, secret: Optional[str] = No
         print("ERROR: TELEGRAM_BOT_TOKEN is not set in environment or configuration.", file=sys.stderr)
         sys.exit(1)
 
-    webhook_url = url or f"{settings.API_BASE_URL.rstrip('/')}/telegram/webhook" if settings.API_BASE_URL else None
+    webhook_url = url or settings.effective_telegram_webhook_url or None
     if not webhook_url:
-        print("ERROR: No webhook URL provided and API_BASE_URL is not configured.", file=sys.stderr)
-        print("Usage: python -m app.cli register-webhook --url https://your-domain.onrender.com/api/telegram/webhook", file=sys.stderr)
+        print("ERROR: No webhook URL provided and neither TELEGRAM_WEBHOOK_URL, RENDER_EXTERNAL_URL, nor HTTPS API_URL is configured.", file=sys.stderr)
+        print("Usage: python -m app.cli register-webhook --url https://applyrecall.onrender.com/api/telegram/webhook", file=sys.stderr)
         sys.exit(1)
 
     if not webhook_url.startswith("https://"):
         print(f"ERROR: Telegram Bot API requires HTTPS for webhooks. Provided URL: {webhook_url}", file=sys.stderr)
         sys.exit(1)
 
-    secret_token = secret or settings.TELEGRAM_WEBHOOK_SECRET
+    secret_token = secret or settings.effective_telegram_webhook_secret
     payload = {
         "url": webhook_url,
         "drop_pending_updates": drop_pending,
-        "allowed_updates": ["message", "edited_message"]
+        "allowed_updates": ["message", "edited_message", "callback_query"]
     }
     if secret_token:
         payload["secret_token"] = secret_token

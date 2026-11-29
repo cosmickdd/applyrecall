@@ -14,9 +14,13 @@ import {
   Trash2, 
   MessageSquare,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  Sparkles
 } from 'lucide-react';
 import { api } from '@/lib/api';
+
+const TELEGRAM_BOT_USERNAME = 'APPLYRECALLBOT';
+const TELEGRAM_BOT_URL = `https://t.me/${TELEGRAM_BOT_USERNAME}`;
 
 export default function SettingsPage() {
   const [extCode, setExtCode] = useState<string | null>(null);
@@ -25,6 +29,8 @@ export default function SettingsPage() {
   const [tgCode, setTgCode] = useState<string | null>(null);
   const [tgLoading, setTgLoading] = useState(false);
   const [tgError, setTgError] = useState<string | null>(null);
+  const [tgConnected, setTgConnected] = useState<boolean | null>(null);
+  const [tgBotInfo, setTgBotInfo] = useState<{ bot_username?: string; webhook_ok?: boolean } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [exportError, setExportError] = useState<string | null>(null);
@@ -36,6 +42,23 @@ export default function SettingsPage() {
     { sender: 'bot', text: '👋 <b>Welcome to ApplyRecall Telegram Assistant!</b>\nSend <code>/help</code> or ask <i>"What\'s happening with my applications?"</i>' }
   ]);
   const [simLoading, setSimLoading] = useState(false);
+
+  const refreshTelegramState = async () => {
+    try {
+      const [summary, botStatus] = await Promise.all([
+        api.getSummary().catch(() => null),
+        api.getTelegramStatus().catch(() => null),
+      ]);
+      if (summary) setTgConnected(Boolean(summary.telegram_connected));
+      if (botStatus) setTgBotInfo(botStatus);
+    } catch {
+      // ignore initial status fetch errors
+    }
+  };
+
+  useEffect(() => {
+    refreshTelegramState();
+  }, []);
 
   const generateExtensionCode = async () => {
     try {
@@ -83,8 +106,15 @@ export default function SettingsPage() {
     try {
       const res = await api.simulateTelegram(query, simChatId);
       setSimHistory(prev => [...prev, { sender: 'bot', text: res.reply }]);
-    } catch (err: any) {
-      setSimHistory(prev => [...prev, { sender: 'bot', text: `⚠️ Error: ${err.message}` }]);
+    } catch {
+      const handle = tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME;
+      setSimHistory(prev => [
+        ...prev,
+        {
+          sender: 'bot',
+          text: `Use live Telegram to chat with <a href="https://t.me/${handle}" target="_blank" rel="noopener noreferrer" class="underline font-semibold text-sky-600">@${handle}</a> directly — the in-browser simulator only runs in local development.`
+        }
+      ]);
     } finally {
       setSimLoading(false);
     }
@@ -195,16 +225,49 @@ export default function SettingsPage() {
 
           {/* Telegram Pairing */}
           <section className="bg-brand-surface p-6 rounded-card border border-edge-default shadow-subtle space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-edge-default">
-              <Send className="w-5 h-5 text-sky-600" />
-              <div>
-                <h2 className="text-sm font-bold text-ink-primary uppercase tracking-wide">Telegram Assistant Linking</h2>
-                <span className="text-xs text-ink-muted">Connect your phone to manage applications on the go</span>
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-edge-default">
+              <div className="flex items-center gap-2.5">
+                <Send className="w-5 h-5 text-sky-600" />
+                <div>
+                  <h2 className="text-sm font-bold text-ink-primary uppercase tracking-wide">Telegram Assistant Linking</h2>
+                  <span className="text-xs text-ink-muted">
+                    Chat with{' '}
+                    <a
+                      href={TELEGRAM_BOT_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-sky-600 hover:underline"
+                    >
+                      @{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}
+                    </a>{' '}
+                    powered by Gemini
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                    tgConnected
+                      ? 'bg-emerald-100 text-status-success'
+                      : 'bg-brand-soft text-ink-muted border border-edge-default'
+                  }`}
+                >
+                  {tgConnected ? 'Connected' : 'Not linked'}
+                </span>
+                <button
+                  type="button"
+                  onClick={refreshTelegramState}
+                  className="p-1.5 rounded-btn border border-edge-default bg-white text-ink-muted hover:text-ink-primary"
+                  title="Refresh connection status"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
             <p className="text-xs text-ink-secondary leading-relaxed">
-              Generate a code, open Telegram, and send: <code className="bg-slate-100 px-1.5 py-0.5 rounded text-brand-blue font-mono font-bold">/link YOUR_CODE</code>
+              Generate a one-time code, then tap <strong>Open @{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</strong>{' '}
+              for 1-click Telegram linking (or send <code className="bg-slate-100 px-1.5 py-0.5 rounded text-brand-blue font-mono font-bold">/link YOUR_CODE</code>).
             </p>
 
             {tgError && (
@@ -214,13 +277,18 @@ export default function SettingsPage() {
             )}
 
             {tgCode && (
-              <div className="p-2.5 bg-sky-50 border border-sky-200 rounded-btn text-xs text-sky-700 font-medium flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                <span>Active code generated! Send <strong>/link {tgCode}</strong> to your Telegram bot.</span>
+              <div className="p-3 bg-sky-50 border border-sky-200 rounded-btn text-xs text-sky-800 space-y-2">
+                <div className="font-medium flex items-center gap-1.5">
+                  <Check className="w-3.5 h-3.5 flex-shrink-0 text-sky-600" />
+                  <span>
+                    Code ready! Tap <strong>Open @{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</strong> below and press <strong>Start</strong>, or send{' '}
+                    <code className="bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono font-bold">/link {tgCode}</code>.
+                  </span>
+                </div>
               </div>
             )}
 
-            <div className="p-4 bg-brand-soft rounded-btn border border-edge-default flex items-center justify-between">
+            <div className="p-4 bg-brand-soft rounded-btn border border-edge-default flex items-center justify-between gap-2">
               <div>
                 <span className="text-[11px] font-semibold text-ink-muted block uppercase tracking-wider">Telegram Pairing Code</span>
                 <span className="text-xl font-mono font-bold text-sky-600 tracking-widest mt-0.5 block">
@@ -231,9 +299,9 @@ export default function SettingsPage() {
               <div className="flex items-center gap-2">
                 {tgCode && (
                   <button
-                    onClick={() => copyToClipboard(tgCode, 'tg')}
+                    onClick={() => copyToClipboard(`/link ${tgCode}`, 'tg')}
                     className="p-2 bg-white border border-edge-default rounded-btn text-ink-secondary hover:text-ink-primary"
-                    title="Copy code"
+                    title="Copy /link command"
                   >
                     {copiedKey === 'tg' ? <Check className="w-4 h-4 text-status-success" /> : <Copy className="w-4 h-4" />}
                   </button>
@@ -246,6 +314,37 @@ export default function SettingsPage() {
                   {tgLoading ? 'Generating...' : tgCode ? 'Regenerate Code' : 'Generate Code'}
                 </button>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-edge-default">
+              <a
+                href={
+                  tgCode
+                    ? `https://t.me/${tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}?start=${encodeURIComponent(tgCode)}`
+                    : `https://t.me/${tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}`
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 py-2.5 px-3 text-xs font-semibold bg-sky-600 text-white rounded-btn hover:bg-sky-700 transition-colors flex items-center justify-center gap-1.5 shadow-subtle"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {tgCode
+                    ? `Open @${tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME} & Link`
+                    : `Open @${tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME} on Telegram`}
+                </span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            <div className="p-3 rounded-btn bg-brand-soft/70 border border-edge-default text-[11.5px] text-ink-secondary space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-ink-primary">
+                <Sparkles className="w-3.5 h-3.5 text-brand-blue" />
+                <span>What you can ask @{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</span>
+              </div>
+              <p className="text-ink-muted leading-relaxed">
+                &ldquo;What should I follow up on today?&rdquo; &middot; &ldquo;Prep me for Michelin interview&rdquo; &middot; &ldquo;I got shortlisted at Flipkart&rdquo; &middot; &ldquo;Draft a follow-up for Google&rdquo;
+              </p>
             </div>
           </section>
         </div>
@@ -260,9 +359,21 @@ export default function SettingsPage() {
                 <span className="text-xs text-ink-muted">Test real Telegram commands and conversational AI workflows</span>
               </div>
             </div>
-            <span className="text-[11px] bg-blue-50 text-brand-blue font-semibold px-2 py-0.5 rounded-full border border-blue-200">
-              Live Python Handler
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <a
+                href={`https://t.me/${tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] bg-sky-50 text-sky-700 font-semibold px-2.5 py-1 rounded-full border border-sky-200 hover:bg-sky-100 inline-flex items-center gap-1"
+              >
+                <Send className="w-3 h-3" />
+                <span>@{tgBotInfo?.bot_username || TELEGRAM_BOT_USERNAME}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <span className="text-[11px] bg-blue-50 text-brand-blue font-semibold px-2 py-0.5 rounded-full border border-blue-200">
+                Dev Simulator
+              </span>
+            </div>
           </div>
 
           <div className="bg-brand-soft border border-edge-default rounded-card p-4 h-64 overflow-y-auto space-y-3 font-sans">

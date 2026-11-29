@@ -4,11 +4,14 @@ from fastapi import APIRouter, Depends, Request, HTTPException, Header
 from typing import Dict, Any, Optional
 from app.config import settings
 from app.database import get_db, now_iso, db_transaction
+from app.routers.auth import get_current_user_id
 from app.services.telegram_service import (
     answer_callback_query,
+    ensure_telegram_webhook,
     handle_telegram_callback,
     handle_telegram_text,
     send_telegram_message,
+    status_snapshot,
 )
 
 logger = logging.getLogger("applyrecall.telegram_router")
@@ -26,12 +29,13 @@ async def telegram_webhook(
     and transactional idempotency lifecycle (received -> processing -> processed / failed).
     """
     # 1. Webhook secret verification (Mandatory in production)
-    if settings.is_production and not settings.TELEGRAM_WEBHOOK_SECRET:
+    expected_secret = settings.effective_telegram_webhook_secret
+    if settings.is_production and not expected_secret:
         raise HTTPException(status_code=500, detail="TELEGRAM_WEBHOOK_SECRET must be configured in production.")
 
-    if settings.TELEGRAM_WEBHOOK_SECRET:
+    if expected_secret:
         if not x_telegram_bot_api_secret_token or not hmac.compare_digest(
-            x_telegram_bot_api_secret_token, settings.TELEGRAM_WEBHOOK_SECRET
+            x_telegram_bot_api_secret_token, expected_secret
         ):
             raise HTTPException(status_code=403, detail="Invalid or missing webhook secret token.")
 
@@ -71,7 +75,9 @@ async def telegram_webhook(
             reply = await handle_telegram_callback(conn, callback_chat, callback_data)
             await answer_callback_query(callback_id)
             if callback_chat:
-                await send_telegram_message(callback_chat, reply)
+                send_res = await send_telegram_message(callback_chat, reply)
+                if not send_res.success:
+                    logger.warning("Telegram callback send failed chat=%s detail=%s", callback_chat, send_res.detail)
             if update_id is not None:
                 async with db_transaction(conn):
                     await conn.execute(
@@ -99,13 +105,15 @@ async def telegram_webhook(
         return {"status": "ignored"}
 
     chat = message.get("chat", {})
-    chat_id = str(chat.get("id"))
-    text = message.get("text", "")
+    chat_id = str(chat["id"]) if chat.get("id") is not None else ""
+    text = (message.get("text") or message.get("caption") or "").strip()
 
     if chat_id and text:
         try:
             reply = await handle_telegram_text(conn, chat_id, text)
-            await send_telegram_message(chat_id, reply)
+            send_res = await send_telegram_message(chat_id, reply)
+            if not send_res.success:
+                logger.warning("Telegram reply failed chat=%s detail=%s", chat_id, send_res.detail)
 
             # Mark update permanently processed upon successful completion
             if update_id is not None:
@@ -123,8 +131,33 @@ async def telegram_webhook(
                         (update_id,),
                     )
             raise HTTPException(status_code=500, detail="Failed to process Telegram update.")
+    elif update_id is not None:
+        async with db_transaction(conn):
+            await conn.execute(
+                "UPDATE telegram_processed_updates SET status = 'processed', processed_at = ? WHERE update_id = ?",
+                (now_iso(), update_id),
+            )
 
     return {"status": "ok"}
+
+
+@router.get("/status", response_model=Dict[str, Any])
+async def get_telegram_status(
+    refresh: bool = False,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Returns non-secret bot/webhook status for the authenticated dashboard."""
+    if refresh:
+        return await ensure_telegram_webhook()
+    return status_snapshot()
+
+
+@router.post("/register-webhook", response_model=Dict[str, Any])
+async def register_webhook_endpoint(
+    user_id: str = Depends(get_current_user_id),
+):
+    """Re-registers the Telegram webhook URL and secret token with Telegram Bot API."""
+    return await ensure_telegram_webhook(force=True)
 
 
 @router.post("/simulate")
